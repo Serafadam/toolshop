@@ -845,26 +845,21 @@ fn render_toolboxes(app: &mut App, area: Rect, frame: &mut Frame) {
 }
 
 fn toolbox_details(toolbox: &Toolbox) -> String {
-    let containers = if toolbox.containers.is_empty() {
-        "none — create one with `toolbox create --image <image>`".to_string()
-    } else {
-        toolbox.containers.join(", ")
-    };
+    let containers = toolbox_rows(&toolbox.containers);
 
     let Some(manifest) = &toolbox.manifest else {
         return format!(
             "Image:      {}\nOrigin:     not built by toolshop — no manifest, tool list unknown\n\
-             Status:     {}\nContainers: {}\n\n\
+             Status:     {}\n\n{containers}\n\
              Use the Builder tab to build a toolshop image for a tracked package list.\n",
             toolbox.image,
             status_text(&toolbox.status, false),
-            containers,
         );
     };
 
     let mut text = format!(
         "Image:      {}\nOrigin:     toolshop build v{}\nDistro:     {} ({}) from {}\n\
-         Created:    {} ({})\nStatus:     {}\nToolboxes: {}\nManifest:   {}\n\nPackages ({}):\n",
+         Created:    {} ({})\nStatus:     {}\nManifest:   {}\n\n{containers}\nPackages ({}):\n",
         manifest.image,
         manifest.tool_version,
         manifest.distro.name,
@@ -873,7 +868,6 @@ fn toolbox_details(toolbox: &Toolbox) -> String {
         crate::toolbox::humanize_age(manifest.age_seconds()),
         manifest.created_at,
         status_text(&toolbox.status, true),
-        containers,
         crate::manifest::path_for(&crate::manifest::cache_dir(), &manifest.image).display(),
         manifest.packages.len(),
     );
@@ -884,6 +878,19 @@ fn toolbox_details(toolbox: &Toolbox) -> String {
     text.push_str(&package_rows(&manifest.packages));
 
     text
+}
+
+/// The toolbox containers made from an image, laid out like the package list: a heading with
+/// the count, then one indented name per line.
+fn toolbox_rows(containers: &[String]) -> String {
+    let mut rows = format!("Toolboxes ({}):\n", containers.len());
+    if containers.is_empty() {
+        rows.push_str("  (none — create one with `toolbox create --image <image>`)\n");
+    }
+    for container in containers {
+        rows.push_str(&format!("  {container}\n"));
+    }
+    rows
 }
 
 /// One aligned line per package: name, version (when any package has one), install method.
@@ -1539,7 +1546,7 @@ mod tests {
         app.switch_view(View::Toolboxes);
         let screen = screen(&mut app, 160, 30);
 
-        assert!(screen.contains("Toolboxes (2)"), "{screen}");
+        assert!(screen.contains("Toolbox templates (2)"), "{screen}");
         assert!(
             screen.contains("toolshop:jazzy-1a2b3c [present]"),
             "{screen}"
@@ -1547,6 +1554,10 @@ mod tests {
         assert!(screen.contains("[modified]"), "{screen}");
 
         // The details pane describes the selected toolbox.
+        // Its toolboxes are listed like its packages: a counted heading, one per line.
+        assert!(screen.contains("Toolboxes (1):"), "{screen}");
+        assert!(screen.contains("│  dev "), "{screen}");
+        assert!(!screen.contains("Toolboxes: "), "{screen}");
         assert!(screen.contains("Packages (2)"), "{screen}");
         assert!(screen.contains("pkg: htop"), "{screen}");
         assert!(screen.contains("script"), "{screen}");
@@ -1571,7 +1582,8 @@ mod tests {
         assert!(screen.contains("test-dev:ubuntu24"), "{screen}");
         assert!(screen.contains("external"), "{screen}");
         assert!(screen.contains("not built by toolshop"), "{screen}");
-        assert!(screen.contains("Containers: test"), "{screen}");
+        assert!(screen.contains("Toolboxes (1):"), "{screen}");
+        assert!(screen.contains("│  test "), "{screen}");
     }
 
     #[test]

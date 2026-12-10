@@ -654,8 +654,11 @@ Image:      localhost/toolshop:jazzy-799fcc
 Distro:     jazzy (ros) from docker.io/library/ros:jazzy-ros-base
 Created:    12m ago (1792760508)
 Status:     present — image matches the manifest
-Containers: dev, scratch
 Manifest:   /home/you/.cache/toolshop/manifests/toolshop-jazzy-799fcc.toml
+
+Toolboxes (2):
+  dev
+  scratch
 
 Packages (3):
   clang-tidy          pkg: clang-tidy-18
