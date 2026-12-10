@@ -1,7 +1,7 @@
 name = "software-properties-common"
 category = "Core"
 summary = "add-apt-repository and friends"
-check = '''add-apt-repository --help >/dev/null || dnf config-manager --help >/dev/null'''
+check = '''if command -v dnf >/dev/null; then dnf config-manager --help >/dev/null; else add-apt-repository --help >/dev/null; fi && echo available'''
 
 [install.default]
 pkg = "software-properties-common"

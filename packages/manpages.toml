@@ -1,10 +1,26 @@
 name = "manpages"
 category = "Core"
 summary = "Linux manual pages"
-check = '''man -w 2 open || ls /usr/share/man/man2/open.2*'''
+check = '''ls /usr/share/man/man7/signal.7* && { ! command -v man >/dev/null || man -w 7 signal; }'''
 
+# Container base images drop documentation to stay small: Ubuntu/Debian exclude
+# /usr/share/man/* in /etc/dpkg/dpkg.cfg.d/excludes, Fedora sets `tsflags=nodocs` in dnf.conf.
+# A plain `manpages` install then succeeds and leaves no pages behind. These recipes lift the
+# exclusion for this package only (`--path-include` is read after the config file and wins,
+# `--setopt=tsflags=` clears nodocs), and reinstall when the package is already present
+# without its files. Other packages' man pages stay excluded.
 [install.default]
-pkg = "manpages"
+script = '''apt-get update \
+    && apt-get install -y --no-install-recommends --reinstall \
+       -o 'Dpkg::Options::=--path-include=/usr/share/man/*' manpages \
+    && rm -rf /var/lib/apt/lists/* \
+    && ls /usr/share/man/man7/signal.7* >/dev/null'''
 
 [install.fedora]
-pkg = "man-pages"
+script = '''if rpm -q man-pages >/dev/null; then \
+         dnf reinstall -y --setopt=tsflags= man-pages; \
+       else \
+         dnf install -y --setopt=tsflags= man-pages; \
+       fi \
+    && dnf clean all \
+    && ls /usr/share/man/man7/signal.7* >/dev/null'''
