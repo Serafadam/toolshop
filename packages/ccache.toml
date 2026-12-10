@@ -2,6 +2,7 @@ name = "ccache"
 category = "Core"
 summary = "Compiler cache (much faster C++ rebuilds)"
 requires = ["build-essential"]
+check = '''ccache --version'''
 
 [install.default]
 pkg = "ccache"

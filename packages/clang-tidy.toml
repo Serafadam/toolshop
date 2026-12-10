@@ -1,6 +1,7 @@
 name = "clang-tidy"
 category = "C/C++"
 summary = "C/C++ static analysis"
+check = '''bin=$(compgen -c clang-tidy | grep -E "^clang-tidy(-[0-9]+)?$" | sort -V | tail -n1) && "$bin" --version'''
 
 [install.default]
 pkg = "clang-tidy"

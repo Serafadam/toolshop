@@ -2,6 +2,7 @@ name = "tpm"
 category = "Shell"
 summary = "tmux plugin manager"
 requires = ["git", "tmux"]
+check = '''test -x /opt/toolbox/tpm/tpm'''
 
 # Idempotent, and under the toolbox prefix like every other script install.
 [install.default]

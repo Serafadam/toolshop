@@ -2,6 +2,7 @@ name = "libtool"
 category = "Core"
 summary = "GNU autotools: portable library builds"
 requires = ["autoconf"]
+check = '''libtoolize --version'''
 
 [install.default]
 pkg = "libtool"

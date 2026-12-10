@@ -3,12 +3,34 @@ category = "Simulation"
 version = "1.4.5"
 summary = "Genesis: universal physics engine (pip, CPU or GPU backend)"
 requires = ["uv"]
+check = '''python3 -c "import genesis, torch"'''
 
 # Pure-Python wheel (py3-none-any, 84 MB) supporting Python 3.10-3.13, so it installs into the
-# image's interpreter like the other pip packages. `import genesis` is the module name.
-# Works on every apt image; Fedora is covered too because pip is distro independent.
+# image's interpreter like the other pip packages. 1.5.x needs Python >= 3.12, which would
+# drop Ubuntu 22.04 — keep that in mind before bumping. `import genesis` is the module name.
+#
+# Installing the wheel alone is not enough, which is why the check below imports the module
+# rather than reading its metadata:
+# * PyTorch is not a declared dependency; `import genesis` fails with "'torch' module not
+#   available" without it. The default PyPI build is used: CUDA-enabled on x86_64 (so the GPU
+#   backend works in an NVIDIA toolbox, and it still runs on CPU), CPU-only on aarch64.
+# * Its dependencies (pygel3d, PyOpenGL, opencv-python, pyglet) dlopen system GL/EGL, glib,
+#   libgomp and the X11 client libraries, none of which minimal base images have:
+#   "libGL.so.1: cannot open shared object file". Without a display PyOpenGL uses EGL.
+#   `libglib2.0-0` resolves to `libglib2.0-0t64` on 24.04 and is the real name on 22.04.
+#
 # `--break-system-packages` is required: Debian/Ubuntu mark the system interpreter as
 # externally managed (PEP 668) and uv refuses to touch it otherwise.
 [install.default]
-script = '''uv pip install --system --break-system-packages --no-cache "genesis-world==1.4.5" \
-    && python3 -c "import importlib.metadata as m; print('genesis', m.version('genesis-world'))"'''
+script = '''if command -v apt-get >/dev/null; then \
+         apt-get update && apt-get install -y --no-install-recommends \
+           libgl1 libopengl0 libegl1 libglib2.0-0 libgomp1 libx11-6 libxext6 libsm6 libice6 \
+           libfontconfig1 libfreetype6 libxcb1 \
+         && rm -rf /var/lib/apt/lists/*; \
+       else \
+         dnf install -y mesa-libGL mesa-libEGL libglvnd-opengl glib2 libgomp libX11 libXext \
+           libSM libICE fontconfig freetype libxcb \
+         && dnf clean all; \
+       fi \
+    && uv pip install --system --break-system-packages --no-cache "genesis-world=={{version}}" torch \
+    && python3 -c "import genesis, importlib.metadata as m; print('genesis', m.version('genesis-world'), 'torch', m.version('torch'))"'''

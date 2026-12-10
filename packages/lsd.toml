@@ -1,6 +1,7 @@
 name = "lsd"
 category = "Shell"
 summary = "Modern ls replacement"
+check = '''lsd --version'''
 
 [install.default]
 pkg = "lsd"

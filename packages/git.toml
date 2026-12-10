@@ -1,6 +1,7 @@
 name = "git"
 category = "Git"
 summary = "Distributed version control"
+check = '''git --version'''
 
 [install.default]
 pkg = "git"

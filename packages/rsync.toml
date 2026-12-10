@@ -1,6 +1,7 @@
 name = "rsync"
 category = "Files"
 summary = "Incremental file copying"
+check = '''rsync --version'''
 
 [install.default]
 pkg = "rsync"

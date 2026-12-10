@@ -2,6 +2,7 @@ name = "nvidia-vulkan-icd"
 category = "Graphics"
 summary = "NVIDIA Vulkan ICD, so a containerised GPU can render"
 requires = ["vulkan-tools"]
+check = '''python3 -m json.tool /usr/share/vulkan/icd.d/nvidia_icd.json > /dev/null || grep -q libGLX_nvidia /usr/share/vulkan/icd.d/nvidia_icd.json'''
 
 # The Vulkan loader finds drivers through JSON manifests in /usr/share/vulkan/icd.d. Toolbox
 # containers copy the driver's user-space libraries in at start-up but not that manifest, so

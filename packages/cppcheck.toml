@@ -1,6 +1,7 @@
 name = "cppcheck"
 category = "C/C++"
 summary = "C/C++ static analysis"
+check = '''cppcheck --version'''
 
 # Same package name on apt and dnf. Fedora keeps it in the main repositories; on Ubuntu it
 # lives in universe, which the ROS base images enable.

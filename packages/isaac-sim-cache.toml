@@ -3,6 +3,7 @@ category = "Simulation"
 version = "6.2.0.0"
 summary = "Isaac Sim offline extension cache (7.4 GB)"
 requires = ["isaac-sim"]
+check = '''/opt/toolbox/isaacsim/venv/bin/python -c "import importlib.metadata as m; m.version(\"isaacsim-extscache-kit\")"'''
 
 # Isaac Sim downloads its compiled extension caches on first launch, several GB over the network.
 # This package installs them ahead of time (NVIDIA calls the extra `extscache`) so the image

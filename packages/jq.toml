@@ -1,6 +1,7 @@
 name = "jq"
 category = "Shell"
 summary = "Command line JSON processor"
+check = '''jq --version'''
 
 [install.default]
 pkg = "jq"

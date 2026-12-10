@@ -318,6 +318,7 @@ mod tests {
             requires: vec![],
             install: BTreeMap::from([(DEFAULT_INSTALL_KEY.to_string(), install)]),
             env: BTreeMap::new(),
+            check: String::new(),
         }
     }
 

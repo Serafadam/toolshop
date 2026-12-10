@@ -1,6 +1,7 @@
 name = "less"
 category = "Files"
 summary = "Pager for logs and man pages"
+check = '''less --version'''
 
 [install.default]
 pkg = "less"

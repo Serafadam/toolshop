@@ -6,7 +6,9 @@ edition = "2024"
 [dependencies]
 color-eyre = "0.6.5"
 include_dir = "0.7.4"
-ratatui = "0.30.2"
+# `unstable-rendered-line-info` provides `Paragraph::line_count`, which sizes and scrolls the
+# package info popup by its wrapped height.
+ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 serde = { version = "1.0.229", features = ["derive"] }
 tachyonfx = { version = "0.25.2", default-features = false, features = ["std", "std-duration"] }
 tokio = {version="1.53.1", features=["full"]}

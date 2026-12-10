@@ -1,0 +1,46 @@
+name = "sdl3"
+category = "Graphics"
+version = "3.4.20"
+summary = "Simple DirectMedia Layer 3: windows, input, audio and GPU"
+requires = ["cmake", "build-essential", "curl", "pkg-config"]
+check = '''pkg-config --modversion sdl3 || PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/lib64/pkgconfig pkg-config --modversion sdl3'''
+
+# SDL3 is newer than the apt distributions this catalog targets: Ubuntu 24.04 (ROS jazzy and
+# lyrical) and 22.04 (humble) ship SDL2 only, and `libsdl3-dev` only appears from 25.10 on.
+# Fedora 43/44 do package it, so those use `SDL3-devel` and skip the build entirely.
+#
+# The source build needs the X11/Wayland development packages: SDL refuses to configure
+# without them ("SDL could not find X11 or Wayland development libraries"), and they are what
+# applications link against anyway. Everything else (audio, joystick, GPU) is detected and
+# enabled by CMake when its headers are present.
+#
+# `{{version}}` is expanded from the catalog version, so `--package-version sdl3=3.4.19` works;
+# the checksum below is only pinned for the catalog version; any other one is downloaded
+# without the check, with a warning in the build log.
+[install.default]
+script = '''SDL3_VERSION={{version}} \
+    && rm -rf "/tmp/SDL3-${SDL3_VERSION}" /tmp/sdl3-build \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev \
+        libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+        libegl1-mesa-dev libgl1-mesa-dev libasound2-dev libpulse-dev libudev-dev \
+        libdbus-1-dev libdecor-0-dev \
+    && curl -fsSL -o /tmp/sdl3.tar.gz \
+        "https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VERSION}/SDL3-${SDL3_VERSION}.tar.gz" \
+    && if [ "${SDL3_VERSION}" = "3.4.20" ]; then \
+         echo "f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f  /tmp/sdl3.tar.gz" | sha256sum -c -; \
+       else echo "warning: no pinned checksum for SDL3 ${SDL3_VERSION}, download not verified" >&2; fi \
+    && tar zxf /tmp/sdl3.tar.gz -C /tmp \
+    && cmake -S "/tmp/SDL3-${SDL3_VERSION}" -B /tmp/sdl3-build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_INSTALL_TESTS=OFF \
+    && cmake --build /tmp/sdl3-build --parallel "$(nproc)" \
+    && cmake --install /tmp/sdl3-build \
+    && ldconfig \
+    && rm -rf "/tmp/SDL3-${SDL3_VERSION}" /tmp/sdl3-build /tmp/sdl3.tar.gz \
+    && pkg-config --modversion sdl3'''
+
+[install.fedora]
+pkg = "SDL3-devel"

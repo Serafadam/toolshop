@@ -809,6 +809,10 @@ pub struct App {
     pub log_view_height: usize,
     /// Whether the package info popup is open.
     pub info_open: bool,
+    /// Lines scrolled down in the info popup; reset when it opens or the package changes.
+    pub info_scroll: u16,
+    /// Furthest the popup can scroll, written by the renderer (0 when everything fits).
+    pub info_scroll_max: u16,
     /// Install instructions the user changed for individual packages.
     pub overrides: BTreeMap<String, InstallOverride>,
     /// Versions the user picked for individual packages (`{{version}}` in scripts).
@@ -955,6 +959,8 @@ impl App {
             log_scroll: 0,
             log_view_height: 0,
             info_open: false,
+            info_scroll: 0,
+            info_scroll_max: 0,
             overrides: BTreeMap::new(),
             versions: BTreeMap::new(),
             collapsed_categories: BTreeSet::new(),
@@ -2202,6 +2208,7 @@ impl App {
 
     pub fn toggle_info(&mut self) {
         self.info_open = !self.info_open;
+        self.info_scroll = 0;
         if self.info_open {
             self.info_effect = Some(fx::fade_from(
                 Color::Black,
@@ -2209,6 +2216,17 @@ impl App {
                 EffectTimer::from_ms(220, Interpolation::QuadOut),
             ));
         }
+    }
+
+    /// Scroll the info popup by `lines`, stopping at either end of its content.
+    pub fn scroll_info(&mut self, forward: bool, lines: u16) {
+        self.info_scroll = if forward {
+            self.info_scroll
+                .saturating_add(lines)
+                .min(self.info_scroll_max)
+        } else {
+            self.info_scroll.saturating_sub(lines)
+        };
     }
 
     pub fn close_info(&mut self) -> bool {
@@ -2719,6 +2737,8 @@ impl App {
     }
 
     pub fn move_up(&mut self) {
+        // Browsing to another package with the popup open starts its text at the top.
+        self.info_scroll = 0;
         if self.view == View::Toolboxes {
             self.move_toolbox_cursor(false);
             return;
@@ -2736,6 +2756,7 @@ impl App {
     }
 
     pub fn move_down(&mut self) {
+        self.info_scroll = 0;
         if self.view == View::Toolboxes {
             self.move_toolbox_cursor(true);
             return;
@@ -3026,7 +3047,9 @@ impl App {
     }
 
     fn wheel(&mut self, column: u16, row: u16, down: bool) {
+        // The popup is modal: the wheel scrolls it rather than the panes behind it.
         if self.info_open {
+            self.scroll_info(down, 3);
             return;
         }
 
@@ -3231,6 +3254,7 @@ mod tests {
                     },
                 )]),
                 env: BTreeMap::new(),
+                check: String::new(),
             })
             .collect();
         Catalog {
@@ -4643,6 +4667,7 @@ mod tests {
                 },
             )]),
             env: BTreeMap::new(),
+            check: String::new(),
         });
         select_distro(&mut app, "jazzy");
         app.rebuild_views();

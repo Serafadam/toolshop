@@ -1,0 +1,33 @@
+name = "sokol"
+category = "Graphics"
+version = "f3a4229"
+summary = "Header-only C libraries: app, gfx, audio, time"
+requires = ["curl"]
+check = '''test -f /usr/local/include/sokol/sokol_gfx.h'''
+
+# sokol has no releases or version tags: it is a set of single-file headers taken from the
+# repository, so the pinned commit *is* the version. Applications compile the headers
+# themselves (`SOKOL_IMPL` in one translation unit), which is why only headers are installed.
+#
+# sokol_app needs X11 and OpenGL to compile, and sokol_audio defaults to ALSA, so the matching
+# development packages are installed with whichever package manager the image has.
+[install.default]
+script = '''SOKOL_COMMIT={{version}} \
+    && rm -rf /tmp/sokol.tar.gz /tmp/sokol-src \
+    && if command -v apt-get >/dev/null; then \
+         apt-get update && apt-get install -y --no-install-recommends \
+           libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libasound2-dev pkg-config; \
+       else \
+         dnf install -y libX11-devel libXcursor-devel libXi-devel libXrandr-devel \
+           mesa-libGL-devel alsa-lib-devel pkg-config; \
+       fi \
+    && curl -fsSL -o /tmp/sokol.tar.gz "https://github.com/floooh/sokol/archive/${SOKOL_COMMIT}.tar.gz" \
+    && if [ "${SOKOL_COMMIT}" = "f3a4229" ]; then \
+         echo "95570a918b2d84793447827894a945e02892a40cb6531b7f3885725f1f789dd8  /tmp/sokol.tar.gz" | sha256sum -c -; \
+       else echo "warning: no pinned checksum for sokol ${SOKOL_COMMIT}, download not verified" >&2; fi \
+    && mkdir -p /usr/local/include/sokol /tmp/sokol-src \
+    && tar zxf /tmp/sokol.tar.gz -C /tmp/sokol-src --strip-components=1 \
+    && cp /tmp/sokol-src/sokol_*.h /usr/local/include/sokol/ \
+    && cp /tmp/sokol-src/util/sokol_*.h /usr/local/include/sokol/ \
+    && rm -rf /tmp/sokol.tar.gz /tmp/sokol-src \
+    && grep -q "sg_setup" /usr/local/include/sokol/sokol_gfx.h'''

@@ -1,6 +1,7 @@
 name = "ripgrep"
 category = "Files"
 summary = "Fast recursive grep"
+check = '''rg --version'''
 
 [install.default]
 pkg = "ripgrep"

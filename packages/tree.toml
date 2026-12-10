@@ -1,6 +1,7 @@
 name = "tree"
 category = "Files"
 summary = "Recursive directory listing"
+check = '''tree --version'''
 
 [install.default]
 pkg = "tree"

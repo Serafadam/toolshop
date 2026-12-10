@@ -20,8 +20,8 @@ use crate::{
     manifest::Manifest,
 };
 
-/// Containerfile written before invoking the build.
-pub const CONTAINER_FILE: &str = "container";
+/// Name of the Containerfile inside the build's own context directory.
+pub const CONTAINER_FILE: &str = "Containerfile";
 
 /// How often the child process is polled while waiting for it to finish.
 const BUILD_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -628,14 +628,28 @@ impl ContainerBuilder {
             push_lines(&mut lines, HOSTNAME_STEP, &no_owner);
         }
 
-        // Ubuntu strips man pages from its base images; restore them when asked for.
-        if apt
-            && self
-                .packages
+        // Ubuntu's base images exclude man pages (`/etc/dpkg/dpkg.cfg.d/excludes`). The
+        // `unminimize` helper that usually undoes this is not installed in minimal images —
+        // running it fails with "unminimize: command not found" — so drop the exclusion and
+        // reinstall the man packages that were actually selected.
+        if apt {
+            let man: Vec<&str> = manager_packages
                 .iter()
-                .any(|package| MAN_PACKAGES.contains(&package.name.as_str()))
-        {
-            push_lines(&mut lines, "RUN yes | unminimize\n", &no_owner);
+                .filter(|(package, _)| MAN_PACKAGES.contains(&package.name.as_str()))
+                .map(|(_, pkg)| *pkg)
+                .collect();
+            if !man.is_empty() {
+                push_lines(
+                    &mut lines,
+                    &format!(
+                        "RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes \
+                         && apt-get update \
+                         && apt-get install -y --no-install-recommends --reinstall {}\n",
+                        man.join(" ")
+                    ),
+                    &no_owner,
+                );
+            }
         }
 
         // Scripts run afterwards, so they can rely on the packages installed above. They are
@@ -714,13 +728,19 @@ impl ContainerBuilder {
             .unwrap_or_else(|| "<unknown>".to_string());
         send_log(&tx, format!("Building {image} from {base_image}")).await;
 
-        tokio::fs::write(CONTAINER_FILE, self.container_file.as_bytes())
-            .await
-            .wrap_err_with(|| format!("failed to write {CONTAINER_FILE}"))?;
+        let engine = engine::build_engine().await?;
 
-        let mut child = build_command(&image, &self.docker_user)
+        // The build gets an empty directory of its own as its context: nothing in the
+        // generated file copies from the context, and using the current directory would make
+        // the engine upload all of it (the whole home directory when started from `~`) and
+        // overwrite whatever file there has the Containerfile's name.
+        let context = BuildContext::create(&self.container_file).await?;
+
+        let mut child = build_command(engine, &image, &self.docker_user, &context.dir)
             .spawn()
-            .wrap_err("failed to spawn `podman` (is it installed and on PATH?)")?;
+            .wrap_err_with(|| {
+                format!("failed to spawn `{engine}` (is it installed and on PATH?)")
+            })?;
 
         let stdout_reader = spawn_pipe_reader(child.stdout.take(), tx.clone());
         let stderr_reader = spawn_pipe_reader(child.stderr.take(), tx.clone());
@@ -732,14 +752,14 @@ impl ContainerBuilder {
                 cancel_requested = true;
                 send_log(&tx, "Cancelling build...").await;
                 if let Err(err) = child.start_kill() {
-                    send_log(&tx, format!("Failed to kill podman: {err}")).await;
+                    send_log(&tx, format!("Failed to kill {engine}: {err}")).await;
                 }
             }
 
             match child.try_wait() {
                 Ok(Some(status)) => break status,
                 Ok(None) => tokio::time::sleep(BUILD_POLL_INTERVAL).await,
-                Err(err) => return Err(eyre!("failed to poll podman: {err}")),
+                Err(err) => return Err(eyre!("failed to poll {engine}: {err}")),
             }
         };
 
@@ -750,7 +770,11 @@ impl ContainerBuilder {
         })
         .await;
         if drained.is_err() {
-            send_log(&tx, "Timed out waiting for podman output to close.").await;
+            send_log(
+                &tx,
+                format!("Timed out waiting for {engine} output to close."),
+            )
+            .await;
         }
 
         if cancel_requested {
@@ -759,7 +783,7 @@ impl ContainerBuilder {
         }
 
         if !status.success() {
-            bail!("podman exited with {status}");
+            bail!("{engine} exited with {status}");
         }
 
         let image_id = match engine::image_id(&image).await {
@@ -775,26 +799,69 @@ impl ContainerBuilder {
     }
 }
 
-/// `podman build` invocation for a tagged image.
+/// A private, empty build context holding only the generated Containerfile.
 ///
-/// `--format docker` matters: with the default OCI format podman ignores the Containerfile's
-/// `SHELL` instruction and runs every `RUN` with `/bin/sh`, which breaks the bash-dependent
-/// install scripts (e.g. `nvm.sh`).
-fn build_command(image: &str, docker_user: &str) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new("podman");
+/// The directory is removed when the value is dropped, whether the build succeeded, failed
+/// or was cancelled.
+struct BuildContext {
+    dir: std::path::PathBuf,
+}
+
+impl BuildContext {
+    async fn create(container_file: &str) -> Result<Self> {
+        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "toolshop-build-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        // A leftover from a crashed run with the same pid must not leak into the context.
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        tokio::fs::create_dir_all(&dir)
+            .await
+            .wrap_err_with(|| format!("cannot create the build directory {}", dir.display()))?;
+        let context = Self { dir };
+        let file = context.dir.join(CONTAINER_FILE);
+        tokio::fs::write(&file, container_file.as_bytes())
+            .await
+            .wrap_err_with(|| format!("failed to write {}", file.display()))?;
+        Ok(context)
+    }
+}
+
+impl Drop for BuildContext {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// `<engine> build` invocation for a tagged image, run in the private `context` directory.
+///
+/// For podman `--format docker` matters: with the default OCI format podman ignores the
+/// Containerfile's `SHELL` instruction and runs every `RUN` with `/bin/sh`, which breaks the
+/// bash-dependent install scripts (e.g. `nvm.sh`). Docker always honours `SHELL` and does not
+/// know the flag.
+fn build_command(
+    engine: &str,
+    image: &str,
+    docker_user: &str,
+    context: &std::path::Path,
+) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(engine);
+    command.arg("build");
+    if engine == "podman" {
+        command.args(["--format", "docker"]);
+    }
     command
         .args([
-            "build",
-            "--format",
-            "docker",
             "-t",
             image,
             "--build-arg",
             &format!("DOCKER_USER={docker_user}"),
             "-f",
-            CONTAINER_FILE,
-            ".",
         ])
+        .arg(context.join(CONTAINER_FILE))
+        .arg(context)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     command
@@ -885,6 +952,7 @@ mod tests {
                 .map(|(distro, spec)| ((*distro).to_string(), spec.clone()))
                 .collect::<BTreeMap<_, _>>(),
             env: BTreeMap::new(),
+            check: String::new(),
         }
     }
 
@@ -1182,14 +1250,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_build_runs_podman_with_the_docker_format() {
-        let command = build_command("localhost/toolshop:jazzy-1a2b3c", "dev");
-        let args: Vec<String> = command
+    fn command_args(command: &tokio::process::Command) -> Vec<String> {
+        command
             .as_std()
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn the_build_runs_podman_with_the_docker_format() {
+        let context = std::path::Path::new("/tmp/toolshop-build-1-0");
+        let command = build_command("podman", "localhost/toolshop:jazzy-1a2b3c", "dev", context);
+        assert_eq!(command.as_std().get_program(), "podman");
+        let args = command_args(&command);
 
         // Without the docker format podman ignores `SHELL` and runs `RUN` with /bin/sh.
         let format = args
@@ -1205,8 +1279,45 @@ mod tests {
             args.windows(2)
                 .any(|pair| pair == ["--build-arg", "DOCKER_USER=dev"])
         );
-        assert!(args.windows(2).any(|pair| pair == ["-f", CONTAINER_FILE]));
-        assert_eq!(args.last().map(String::as_str), Some("."));
+        // The file and the context both live in the private directory, never in `.`.
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["-f", "/tmp/toolshop-build-1-0/Containerfile"])
+        );
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("/tmp/toolshop-build-1-0")
+        );
+        assert!(!args.iter().any(|arg| arg == "."), "{args:?}");
+    }
+
+    #[test]
+    fn docker_builds_without_the_podman_only_flag() {
+        let context = std::path::Path::new("/tmp/ctx");
+        let command = build_command("docker", "localhost/toolshop:jazzy-1a2b3c", "dev", context);
+        assert_eq!(command.as_std().get_program(), "docker");
+        let args = command_args(&command);
+        assert_eq!(args.first().map(String::as_str), Some("build"));
+        assert!(!args.iter().any(|arg| arg == "--format"), "{args:?}");
+        assert_eq!(args.last().map(String::as_str), Some("/tmp/ctx"));
+    }
+
+    #[tokio::test]
+    async fn the_build_context_holds_only_the_file_and_is_removed() {
+        let context = BuildContext::create("FROM scratch\n").await.unwrap();
+        let dir = context.dir.clone();
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from(CONTAINER_FILE)]);
+        assert_eq!(
+            std::fs::read_to_string(dir.join(CONTAINER_FILE)).unwrap(),
+            "FROM scratch\n"
+        );
+
+        drop(context);
+        assert!(!dir.exists(), "the context directory is cleaned up");
     }
 
     #[test]
@@ -1438,7 +1549,7 @@ mod tests {
         let file = builder.get_container_file();
 
         // The generated file defaults the argument to the configured user, so a plain
-        // `podman build -f container .` produces the right account without build args.
+        // `podman build -f Containerfile .` produces the right account without build args.
         assert!(file.contains("ARG DOCKER_USER=dev"), "{file}");
         assert!(builder.docker_user() == "dev");
 
@@ -1679,23 +1790,48 @@ mod tests {
     }
 
     #[test]
-    fn man_pages_are_unminimized_only_when_requested() {
+    fn man_pages_are_restored_only_when_requested() {
         let mut builder = test_builder();
         builder.set_distro(ros("jazzy"));
         builder.set_packages(vec![package("htop", &[(DEFAULT_INSTALL_KEY, pkg("htop"))])]);
         builder.create_container_file();
-        assert!(!builder.get_container_file().contains("unminimize"));
+        let file = builder.get_container_file();
+        assert!(!file.contains("dpkg.cfg.d/excludes"), "{file}");
+        // `unminimize` does not exist in minimal images, so it must never be called.
+        assert!(!file.contains("unminimize"), "{file}");
 
+        builder.set_packages(vec![
+            package("man", &[(DEFAULT_INSTALL_KEY, pkg("man"))]),
+            package("manpages", &[(DEFAULT_INSTALL_KEY, pkg("man-db-pages"))]),
+        ]);
+        builder.create_container_file();
+        let file = builder.get_container_file();
+        assert!(
+            file.contains(
+                "RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes && apt-get update && apt-get install -y \
+                 --no-install-recommends --reinstall man man-db-pages"
+            ),
+            "the resolved package names are reinstalled: {file}"
+        );
+        assert!(
+            builder.container_lines().iter().any(|line| {
+                line.text.contains("dpkg.cfg.d/excludes") && line.packages.is_empty()
+            })
+        );
+    }
+
+    #[test]
+    fn man_pages_are_left_alone_on_fedora() {
+        let mut builder = test_builder();
+        builder.set_distro(fedora());
         builder.set_packages(vec![package(
             "manpages",
-            &[(DEFAULT_INSTALL_KEY, pkg("manpages"))],
+            &[(DEFAULT_INSTALL_KEY, pkg("man-pages"))],
         )]);
         builder.create_container_file();
-        assert!(
-            builder
-                .get_container_file()
-                .contains("RUN yes | unminimize")
-        );
+        let file = builder.get_container_file();
+        assert!(!file.contains("dpkg.cfg.d/excludes"), "{file}");
+        assert!(file.contains("man-pages"), "{file}");
     }
 
     #[test]

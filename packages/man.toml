@@ -1,6 +1,7 @@
 name = "man"
 category = "Core"
 summary = "Manual page viewer"
+check = '''man --version'''
 
 [install.default]
 pkg = "man"

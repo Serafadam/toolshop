@@ -1,6 +1,7 @@
 name = "gettext"
 category = "Core"
 summary = "Translation tooling (msgfmt, xgettext)"
+check = '''msgfmt --version'''
 
 [install.default]
 pkg = "gettext"

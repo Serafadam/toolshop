@@ -1,6 +1,7 @@
 name = "bat"
 category = "Shell"
 summary = "cat with syntax highlighting"
+check = '''bat --version || batcat --version'''
 
 [install.default]
 pkg = "bat"

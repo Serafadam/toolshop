@@ -1,6 +1,7 @@
 name = "curl"
 category = "Network"
 summary = "Command line HTTP client"
+check = '''curl --version'''
 
 [install.default]
 pkg = "curl"

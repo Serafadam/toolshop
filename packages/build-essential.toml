@@ -1,6 +1,7 @@
 name = "build-essential"
 category = "Core"
 summary = "gcc, g++ and make"
+check = '''gcc --version && g++ --version && make --version'''
 
 [install.default]
 pkg = "build-essential"

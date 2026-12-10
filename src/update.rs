@@ -1,6 +1,9 @@
 use crate::app::{App, View};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+/// Lines one PgUp/PgDn moves the info popup.
+const INFO_PAGE: u16 = 10;
+
 pub fn update(app: &mut App, key_event: KeyEvent) {
     // The input overlay swallows everything while it is open.
     if app.prompt_is_open() {
@@ -58,6 +61,8 @@ pub fn update(app: &mut App, key_event: KeyEvent) {
         KeyCode::Char('t') | KeyCode::Char('T') => app.cycle_theme(),
         KeyCode::Right | KeyCode::Char('l') => app.focus_right(),
         KeyCode::Left | KeyCode::Char('h') => app.focus_left(),
+        KeyCode::PageDown if info => app.scroll_info(true, INFO_PAGE),
+        KeyCode::PageUp if info => app.scroll_info(false, INFO_PAGE),
         KeyCode::PageDown => app.scroll_toolbox_details(true),
         KeyCode::PageUp => app.scroll_toolbox_details(false),
         KeyCode::Enter => app.toggle_option(),
@@ -137,6 +142,7 @@ mod tests {
                     },
                 )]),
                 env: BTreeMap::new(),
+                check: String::new(),
             }],
             warnings: vec![],
         };

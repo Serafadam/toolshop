@@ -1,6 +1,7 @@
 name = "hyperfine"
 category = "Shell"
 summary = "Command line benchmarking"
+check = '''hyperfine --version'''
 
 [install.default]
 pkg = "hyperfine"

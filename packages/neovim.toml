@@ -3,6 +3,7 @@ category = "Editors"
 version = "0.12.1"
 summary = "Neovim from the upstream release tarball (version selectable)"
 requires = ["wget"]
+check = '''nvim --version | head -n1'''
 
 # The payload lives under the toolbox prefix; a symlink keeps `nvim` on PATH.
 # `{{version}}` is the catalog version or the one you pick in the UI/CLI, and

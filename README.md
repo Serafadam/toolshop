@@ -1,8 +1,10 @@
 # toolshop
 
 A terminal UI for assembling ROS development containers. Pick a distro, tick the tools
-you want, and toolshop writes a Containerfile and runs `podman build` for you while
-streaming the output in a log pane. Every build records a manifest, so the **Toolboxes**
+you want, and toolshop writes a Containerfile and runs `podman build` (or `docker build`
+when podman is not installed) for you while streaming the output in a log pane. The file is
+built from a private, empty temporary directory, so the directory you start toolshop in is
+never uploaded as build context or written to. Every build records a manifest, so the **Toolboxes**
 tab can show what you built, what is inside it, and whether the image is still there.
 
 ```
@@ -157,9 +159,10 @@ keeps it, and `Esc` in the builder clears an active filter before it quits.
 ### Simulators
 
 `gazebo` (gz-sim, formerly Ignition), `isaac-sim`, `mujoco` and `genesis` live in the
-**Simulation** category. `vulkan-tools`, `nvidia-vulkan-icd` and `zenity` live in
-**Graphics**: the first two make a containerised GPU usable for Vulkan, the last is what Isaac
-Sim shows its dialogs with. Recipes come from upstream and are pinned:
+**Simulation** category. `vulkan-tools`, `nvidia-vulkan-icd`, `sdl3`, `raylib`, `sfml`,
+`sokol` and `zenity` live in **Graphics**: the first two make a containerised GPU usable for
+Vulkan, the next four are the 2D/3D libraries such tools are written with, and `zenity` is
+what Isaac Sim shows its dialogs with. Recipes come from upstream and are pinned:
 
 | package | source | notes |
 | --- | --- | --- |
@@ -167,7 +170,11 @@ Sim shows its dialogs with. Recipes come from upstream and are pinned:
 | `mujoco` | release tarball + PyPI | checksum verified, `simulate` viewer on `PATH` |
 | `isaac-sim` | `isaacsim[all]==6.2.0.0` from PyPI, then CUDA PyTorch | ~13 GB installed, own Python 3.12 venv, x86_64/aarch64, needs a GPU. Sets `OMNI_KIT_ACCEPT_EULA=YES` — Isaac Sim refuses to run until the Omniverse EULA is accepted |
 | `isaac-sim-cache` | the three `isaacsim-extscache-*` wheels | optional 7.4 GB extension cache so the image runs offline instead of downloading it on first launch; requires `isaac-sim` |
-| `genesis` | `genesis-world` from PyPI | pure-Python wheel, installs into the system interpreter (`--break-system-packages`, see PEP 668) |
+| `genesis` | `genesis-world` + PyTorch from PyPI | pure-Python wheel, installs into the system interpreter (`--break-system-packages`, see PEP 668). PyTorch is not a declared dependency but `import genesis` needs it (CUDA build on x86_64, several GB); the GL/EGL, glib and X11 runtime libraries its dependencies load are installed too. Verified by importing the module |
+| `sdl3` | release tarball (checksum-pinned), `SDL3-devel` on Fedora 43/44 | apt images have no SDL3 package (24.04/22.04 ship SDL2), so it is built and installed to `/usr/local` with the X11/Wayland headers it needs; verified with `pkg-config --modversion sdl3` |
+| `raylib` | prebuilt tarball for `amd64`/`arm64` | unpacked into `/usr/local` (headers + static/shared libs, checksums pinned per architecture); X11/GL development packages installed through apt or dnf |
+| `sfml` | prebuilt `linux-gcc-64-bit` tarball | SFML **3.1.0** — the distro packages are still 2.6 — unpacked into `/usr/local` with its pkg-config files; x86_64 only, aarch64 is told to build from source |
+| `sokol` | pinned commit of the header collection | header-only by design: `sokol_*.h` (plus `util/`) go into `/usr/local/include/sokol`, with X11/GL/ALSA development packages for `sokol_app`/`sokol_audio` |
 
 Isaac Sim follows NVIDIA's own pip procedure (the `install_python.py` that ships inside the
 `isaacsim` wheel) together with the IsaacLab *pip installation* guide, in five steps:
@@ -207,7 +214,9 @@ shell script): `cu130` instead of `cu128`.
 
 `--print` (and the TUI) resolve a package's `requires`, so picking `isaac-sim` also installs
 `uv`, and scripts are emitted in dependency order — `uv` is installed before the simulators
-that call it.
+that call it. `uv` itself comes from PyPI on apt images: **no Ubuntu release packages it**
+(checked 22.04 → 26.04), so asking apt for it fails with `E: Unable to locate package uv`;
+Fedora does package it, and the recipe tries `dnf` first there and falls back to `pip3`.
 
 ### GPU access
 
@@ -439,14 +448,13 @@ The footer keeps the red `failed · 8s · 1 error` summary and the `✖` marker 
 | package `[env]` tables | a package can export environment variables for the image (`uv` → `UV_BREAK_SYSTEM_PACKAGES=1`, `isaac-sim` → `OMNI_KIT_ACCEPT_EULA=YES`) |
 | `libnss-myhostname` + a one-line `nsswitch.conf` edit | Debian/Ubuntu bases could not resolve their own hostname, so `sudo` greeted you with `unable to resolve host toolbx`. The module answers for whatever hostname toolbox gives the container, and the build proves it with `getent hosts "$(hostname)"`. Fedora ships it already, so this step is apt-only |
 | `RUN chown -R 1000:1000 /opt/toolbox` | the whole tree is writable for the user |
+| `SHELL ["/bin/bash", "-c"]` | install scripts may use bash syntax |
+| `rm -f /etc/dpkg/dpkg.cfg.d/excludes` + `--reinstall` of the selected man packages | Ubuntu and Debian images exclude man pages from packages. `unminimize` normally undoes that, but minimal images do not have it (`unminimize: command not found`), so the exclusion is dropped and the two selected packages are reinstalled instead. Only emitted when `man`/`manpages` are selected, and only on apt families |
 
 The script recipes are re-runnable: each clears its target under `/opt/toolbox/<package>`
 before installing, and rustup additionally runs with `RUSTUP_INIT_SKIP_PATH_CHECK=yes` so a
 base image that already ships a Rust (e.g. an older image with `/opt/cargo/bin`) does not
 abort the build with *cannot install while Rust is installed*.
-| `SHELL ["/bin/bash", "-c"]` | install scripts may use bash syntax |
-| `RUN yes \| unminimize` | restores man pages, only when `man`/`manpages` are selected (Ubuntu/ROS) |
-
 
 `--build-arg DOCKER_USER=$USER` is passed automatically at build time.
 
@@ -668,11 +676,12 @@ Set `TOOLSHOP_CACHE_DIR` to keep manifests somewhere else.
 | `src/toolbox.rs`          | manifests matched against the engine's current images        |
 | `src/engine.rs`           | podman/docker queries (images, image IDs)                   |
 | `src/distro.rs`           | predefined distros + local image discovery                  |
-| `src/container_builder.rs`| Containerfile generation and the podman build task          |
+| `src/container_builder.rs`| Containerfile generation and the podman/docker build task   |
 | `src/event.rs`            | terminal event reader thread (crossterm → async channel)    |
 | `src/ui.rs`               | rendering                                                   |
 | `src/update.rs`           | key bindings                                                |
 | `src/tui.rs`              | terminal setup/teardown                                     |
+| `src/install_tests.rs`    | image tests: build real images and run each package's `check` |
 
 ## Development
 
@@ -682,3 +691,31 @@ cargo clippy --all-targets
 cargo fmt
 ```
 
+### Install tests
+
+Every package declares a `check` command (see `packages/README.md`). Two ignored tests
+build real images with podman (or docker) and run those checks in a container started
+from the result. They need network access and take a while, so they only run on request:
+
+```sh
+# one image per package (plus what it requires), checked one at a time
+cargo test --release each_package_installs_on_its_own -- --ignored --nocapture
+
+# one image with every package, then every check against it
+cargo test --release every_package_installs_together -- --ignored --nocapture
+
+# narrow it down
+TOOLSHOP_TEST_PACKAGES=neovim,rust cargo test --release each_package -- --ignored --nocapture
+```
+
+| variable | meaning |
+| --- | --- |
+| `TOOLSHOP_TEST_DISTRO` | distro name or image to build on (default `jazzy`) |
+| `TOOLSHOP_TEST_PACKAGES` | comma separated packages to test (default: all the distro offers) |
+| `TOOLSHOP_TEST_SKIP` | comma separated packages to leave out |
+| `TOOLSHOP_TEST_HEAVY` | `1` to include Isaac Sim, its cache and Genesis (skipped by default) |
+| `TOOLSHOP_TEST_ENGINE` | `podman` or `docker` (default: whichever is found first) |
+| `TOOLSHOP_TEST_KEEP_IMAGES` | `1` to keep the test images instead of removing them |
+
+CI (`.github/workflows/images.yml`) builds the all-packages image on every push and pull
+request, and one image per package weekly or on demand (*Run workflow*, `each_package`).

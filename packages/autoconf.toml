@@ -1,6 +1,7 @@
 name = "autoconf"
 category = "Core"
 summary = "GNU autotools: configure script generator"
+check = '''autoconf --version'''
 
 [install.default]
 pkg = "autoconf"

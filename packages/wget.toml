@@ -1,6 +1,7 @@
 name = "wget"
 category = "Network"
 summary = "Network downloader"
+check = '''wget --version'''
 
 [install.default]
 pkg = "wget"

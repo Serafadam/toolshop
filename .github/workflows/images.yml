@@ -1,0 +1,133 @@
+name: images
+
+# Builds real container images from the catalog and runs every package's `check` inside them
+# (see src/install_tests.rs). Heavy packages (Isaac Sim, its cache, Genesis) are skipped.
+#
+# Each job runs on a ROS image, a plain Ubuntu and a plain Fedora, which between them cover
+# the per-distro, per-family (`ros`, `ubuntu`, `fedora`) and `default` install entries.
+#
+# * all-packages  — one image with every package selected; runs on every push and PR.
+# * each-package  — one image per package, so a recipe that only works because another one
+#                   ran first is caught. Slow (one build per package and distro): weekly and
+#                   on demand.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: "Only this distro (name or image); empty tests jazzy, 24.04 and 44"
+        default: ""
+      each_package:
+        description: "Also build one image per package"
+        type: boolean
+        default: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TOOLSHOP_TEST_ENGINE: podman
+  # A JSON list for the distro matrices: the workflow_dispatch choice, or the default set.
+  DISTROS: ${{ inputs.distro && format('["{0}"]', inputs.distro) || '["jazzy", "24.04", "44"]' }}
+
+jobs:
+  distros:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - id: list
+        run: echo 'list=${{ env.DISTROS }}' >> "$GITHUB_OUTPUT"
+
+  all-packages:
+    needs: distros
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ fromJSON(needs.distros.outputs.list) }}
+    name: all packages on ${{ matrix.distro }}
+    env:
+      TOOLSHOP_TEST_DISTRO: ${{ matrix.distro }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        # The combined image (compilers, Gazebo, Rust, Node, MuJoCo, …) needs several GB on
+        # top of the base image; the runner's preinstalled SDKs are not used here.
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker system prune -af || true
+          df -h /
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Container engine
+        run: podman --version && podman info --format '{{.Store.GraphRoot}}'
+
+      - name: Build one image with every package and check each tool
+        run: cargo test --release every_package_installs_together -- --ignored --nocapture
+
+  prepare-each:
+    needs: distros
+    if: github.event_name == 'schedule' || inputs.each_package
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.list.outputs.packages }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the test binary
+        run: |
+          cargo build --release
+          binary=$(cargo test --release --no-run --message-format=json \
+            | jq -r 'select(.profile.test == true and .executable != null) | .executable')
+          cp "$binary" toolshop-tests
+
+      - name: List packages
+        id: list
+        run: |
+          packages=$(./target/release/toolshop --list-packages | awk '{print $1}' | jq -R . | jq -sc .)
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          echo "$packages"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toolshop-tests
+          path: toolshop-tests
+          if-no-files-found: error
+
+  each-package:
+    needs: [distros, prepare-each]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        distro: ${{ fromJSON(needs.distros.outputs.list) }}
+        package: ${{ fromJSON(needs.prepare-each.outputs.packages) }}
+    name: ${{ matrix.package }} on ${{ matrix.distro }}
+    steps:
+      # The test binary reads packages/ from the checkout path it was built in, which is the
+      # same workspace path on every runner.
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: toolshop-tests
+
+      - name: Build an image with ${{ matrix.package }} and check it
+        env:
+          TOOLSHOP_TEST_DISTRO: ${{ matrix.distro }}
+          TOOLSHOP_TEST_PACKAGES: ${{ matrix.package }}
+        run: |
+          chmod +x toolshop-tests
+          ./toolshop-tests each_package_installs_on_its_own --ignored --nocapture

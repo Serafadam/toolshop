@@ -1,6 +1,7 @@
 name = "lldb"
 category = "C/C++"
 summary = "LLVM debugger (counterpart to gdb for clang builds)"
+check = '''lldb --version'''
 
 [install.default]
 pkg = "lldb"

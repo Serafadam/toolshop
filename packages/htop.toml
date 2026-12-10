@@ -1,6 +1,7 @@
 name = "htop"
 category = "Shell"
 summary = "Interactive process viewer"
+check = '''htop --version'''
 
 [install.default]
 pkg = "htop"

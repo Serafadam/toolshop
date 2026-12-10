@@ -1,6 +1,7 @@
 name = "file"
 category = "Files"
 summary = "Identify file types (libmagic)"
+check = '''file --version'''
 
 [install.default]
 pkg = "file"

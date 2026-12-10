@@ -1,6 +1,7 @@
 name = "libusb"
 category = "Core"
 summary = "USB device access library (headers)"
+check = '''test -f /usr/include/libusb-1.0/libusb.h'''
 
 [install.default]
 pkg = "libusb-1.0-0-dev"

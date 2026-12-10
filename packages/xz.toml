@@ -1,6 +1,7 @@
 name = "xz"
 category = "Files"
 summary = "xz/lzma compression"
+check = '''xz --version'''
 
 [install.default]
 pkg = "xz-utils"

@@ -1,6 +1,7 @@
 name = "btop"
 category = "Shell"
 summary = "Resource monitor (fancier htop)"
+check = '''btop --version'''
 
 [install.default]
 pkg = "btop"

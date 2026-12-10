@@ -1,0 +1,75 @@
+name = "sdl3-extras"
+category = "Graphics"
+summary = "SDL3 satellite libraries: SDL3_image, SDL3_ttf, SDL3_mixer, SDL3_net"
+requires = ["sdl3"]
+check = '''pkg-config --modversion sdl3-image sdl3-ttf sdl3-mixer sdl3-net'''
+
+# The official add-on libraries for image loading, TrueType text, audio mixing and networking,
+# selected together with `sdl3` so a project can `find_package(SDL3_image)` etc.
+#
+# Debian/Ubuntu package none of them for SDL3. Fedora packages them, but only 44 has all four
+# (43 lacks SDL3_mixer, 41 also SDL3_net). So dnf installs whatever the release has, and every
+# library `pkg-config` still cannot find is built from its release tarball into /usr/local,
+# where `sdl3` put SDL itself on apt images (`CMAKE_PREFIX_PATH` points CMake at it).
+# `CMAKE_INSTALL_LIBDIR=lib` keeps Fedora from using lib64, so the `[env]` path below and the
+# ld.so.conf entry cover both families.
+#
+# The release tarballs do not contain the vendored third-party code (that needs `git` and the
+# upstream download script), so the build uses system libraries. Backends whose library the
+# distros do not package, or only in a version too old, are switched off; built-in decoders
+# cover the common formats instead:
+#   SDL3_image  PNG (libpng), JPEG (stb), TIFF, WebP, SVG/GIF/BMP/QOI/… (built in); no AVIF/JXL
+#   SDL3_ttf    FreeType + HarfBuzz shaping; no plutosvg colour emoji
+#   SDL3_mixer  WAV/AIFF/VOC/AU, FLAC (dr_flac), MP3 (dr_mp3), Ogg Vorbis (stb), Opus, MOD
+#               (libxmp), WavPack, MIDI (Timidity); no FluidSynth, GME
+[env]
+PKG_CONFIG_PATH = "/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig"
+
+[install.default]
+script = '''build_sdl() { module=$1; repo=$2; version=$3; sum=$4; shift 4; \
+         pkg-config --exists "${module}" && return 0; \
+         file="${repo/SDL_/SDL3_}-${version}"; \
+         rm -rf "/tmp/${file}" "/tmp/${file}-build" \
+         && curl -fsSL -o "/tmp/${file}.tar.gz" \
+              "https://github.com/libsdl-org/${repo}/releases/download/release-${version}/${file}.tar.gz" \
+         && echo "${sum}  /tmp/${file}.tar.gz" | sha256sum -c - \
+         && tar zxf "/tmp/${file}.tar.gz" -C /tmp \
+         && cmake -S "/tmp/${file}" -B "/tmp/${file}-build" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX=/usr/local \
+              -DCMAKE_INSTALL_LIBDIR=lib \
+              -DCMAKE_PREFIX_PATH=/usr/local \
+              "$@" \
+         && cmake --build "/tmp/${file}-build" --parallel "$(nproc)" \
+         && cmake --install "/tmp/${file}-build" \
+         && rm -rf "/tmp/${file}" "/tmp/${file}-build" "/tmp/${file}.tar.gz"; } \
+    && if command -v dnf >/dev/null; then \
+         dnf install -y --skip-unavailable SDL3_image-devel SDL3_ttf-devel SDL3_mixer-devel SDL3_net-devel \
+         && if ! pkg-config --exists sdl3-image sdl3-ttf sdl3-mixer sdl3-net; then \
+              dnf install -y libpng-devel libtiff-devel libwebp-devel freetype-devel harfbuzz-devel \
+                opusfile-devel libxmp-devel wavpack-devel; \
+            fi \
+         && dnf clean all; \
+       else \
+         apt-get update \
+         && apt-get install -y --no-install-recommends \
+              libpng-dev libtiff-dev libwebp-dev \
+              libfreetype-dev libharfbuzz-dev \
+              libopusfile-dev libxmp-dev libwavpack-dev \
+         && rm -rf /var/lib/apt/lists/*; \
+       fi \
+    && build_sdl sdl3-image SDL_image 3.4.10 081f583c499b34e0b573d84b7e13cdb6f74328eb35510e1a38504f22a20f7ebb \
+         -DSDLIMAGE_VENDORED=OFF -DSDLIMAGE_AVIF=OFF -DSDLIMAGE_JXL=OFF \
+         -DSDLIMAGE_SAMPLES=OFF -DSDLIMAGE_TESTS=OFF \
+    && build_sdl sdl3-ttf SDL_ttf 3.2.2 63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d \
+         -DSDLTTF_VENDORED=OFF -DSDLTTF_PLUTOSVG=OFF \
+         -DSDLTTF_SAMPLES=OFF -DSDLTTF_TESTS=OFF \
+    && build_sdl sdl3-mixer SDL_mixer 3.2.6 21ae2d101350e0aae075383c01a51aa5a66f18bf87181fd83df1707926b50569 \
+         -DSDLMIXER_VENDORED=OFF -DSDLMIXER_GME=OFF -DSDLMIXER_MIDI_FLUIDSYNTH=OFF \
+         -DSDLMIXER_FLAC_LIBFLAC=OFF -DSDLMIXER_MP3_MPG123=OFF -DSDLMIXER_VORBIS_VORBISFILE=OFF \
+         -DSDLMIXER_EXAMPLES=OFF -DSDLMIXER_TESTS=OFF \
+    && build_sdl sdl3-net SDL_net 3.2.0 098522fc26d4e302ef9348aee6e76e67fe504dfefd7f596236568f8330570c41 \
+         -DSDLNET_SAMPLES=OFF -DSDLNET_TESTS=OFF \
+    && echo /usr/local/lib > /etc/ld.so.conf.d/toolshop-usr-local.conf \
+    && ldconfig \
+    && pkg-config --modversion sdl3-image sdl3-ttf sdl3-mixer sdl3-net'''

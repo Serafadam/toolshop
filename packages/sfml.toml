@@ -1,0 +1,40 @@
+name = "sfml"
+category = "Graphics"
+version = "3.1.0"
+summary = "SFML 3: window, graphics, audio and network (C++)"
+requires = ["curl", "pkg-config"]
+check = '''pkg-config --modversion sfml-graphics && test -f /usr/local/include/SFML/Graphics.hpp'''
+
+# Fedora's pkg-config and dynamic linker do not search /usr/local (Debian's do), so a library
+# unpacked there would be invisible to `pkg-config` and to programs linked against it. The path
+# is prepended to the default search list, so it changes nothing on Debian/Ubuntu.
+[env]
+PKG_CONFIG_PATH = "/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig"
+
+# SFML ships prebuilt Linux binaries only for x86_64 (`libsfml-*.so`, pkg-config files and
+# CMake configs), so that is used directly; the distro packages are still SFML 2.6, which would
+# be a different major version. On aarch64 there is nothing to install: build SFML 3 from
+# source instead of silently getting 2.x.
+[install.default]
+script = '''{ [ "$(uname -m)" = x86_64 ] || [ "$(uname -m)" = amd64 ]; } \
+    || { echo "SFML 3 ships an x86_64 prebuilt only; build it from source on $(uname -m)" >&2; exit 1; } \
+    && SFML_VERSION={{version}} \
+    && rm -rf "/tmp/SFML-${SFML_VERSION}" /tmp/sfml.tar.gz \
+    && if command -v apt-get >/dev/null; then \
+         apt-get update && apt-get install -y --no-install-recommends \
+           libfreetype6-dev libopenal-dev libflac-dev libvorbis-dev libogg-dev \
+           libx11-dev libxrandr-dev libxcursor-dev libxi-dev libgl1-mesa-dev libudev-dev; \
+       else \
+         dnf install -y freetype-devel openal-soft-devel flac-devel libvorbis-devel libogg-devel \
+           libX11-devel libXrandr-devel libXcursor-devel libXi-devel mesa-libGL-devel systemd-devel; \
+       fi \
+    && curl -fsSL -o /tmp/sfml.tar.gz \
+        "https://github.com/SFML/SFML/releases/download/${SFML_VERSION}/SFML-${SFML_VERSION}-linux-gcc-64-bit.tar.gz" \
+    && if [ "${SFML_VERSION}" = "3.1.0" ]; then \
+         echo "d2ac8bb63aee77b833d84fcdbc489dbdf17f57f2c8fe2216e6b02996875377e3  /tmp/sfml.tar.gz" | sha256sum -c -; \
+       else echo "warning: no pinned checksum for SFML ${SFML_VERSION}, download not verified" >&2; fi \
+    && tar zxf /tmp/sfml.tar.gz -C /usr/local --strip-components=1 \
+    && echo /usr/local/lib > /etc/ld.so.conf.d/toolshop-usr-local.conf \
+    && ldconfig \
+    && rm -f /tmp/sfml.tar.gz \
+    && pkg-config --modversion sfml-graphics'''

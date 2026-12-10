@@ -1,6 +1,7 @@
 name = "shellcheck"
 category = "Shell"
 summary = "Static analysis for shell scripts"
+check = '''shellcheck --version'''
 
 [install.default]
 pkg = "shellcheck"

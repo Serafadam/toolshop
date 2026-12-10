@@ -2,6 +2,7 @@ name = "fastfetch"
 category = "Shell"
 summary = "System information fetch tool"
 requires = ["software-properties-common"]
+check = '''fastfetch --version'''
 
 # Not in the Ubuntu archives; the PPA matches what the old workflow script used.
 [install.default]

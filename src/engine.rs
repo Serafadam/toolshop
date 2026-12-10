@@ -20,6 +20,24 @@ pub struct ImageRef {
     pub id: String,
 }
 
+/// The engine builds run with: the first of [`ENGINES`] that answers `--version`.
+///
+/// Uses the same order as the image queries, so the engine that builds an image is also the
+/// one later asked for its ID and listed in the Toolboxes tab.
+pub async fn build_engine() -> Result<&'static str> {
+    let mut errors = Vec::new();
+    for engine in ENGINES {
+        match query(engine, &["--version"]).await {
+            Ok(_) => return Ok(engine),
+            Err(err) => errors.push(format!("{engine}: {err}")),
+        }
+    }
+    Err(eyre!(
+        "no container engine found (install podman or docker): {}",
+        errors.join("; ")
+    ))
+}
+
 /// Every image the first usable engine knows about.
 pub async fn images() -> Result<Vec<ImageRef>> {
     let mut errors = Vec::new();

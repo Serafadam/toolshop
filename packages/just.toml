@@ -1,6 +1,7 @@
 name = "just"
 category = "Core"
 summary = "Task runner (a saner Makefile for scripts)"
+check = '''just --version'''
 
 [install.default]
 pkg = "just"

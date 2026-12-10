@@ -2,6 +2,7 @@ name = "automake"
 category = "Core"
 summary = "GNU autotools: Makefile generator"
 requires = ["autoconf"]
+check = '''automake --version'''
 
 [install.default]
 pkg = "automake"

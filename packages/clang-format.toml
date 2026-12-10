@@ -1,6 +1,7 @@
 name = "clang-format"
 category = "C/C++"
 summary = "C/C++ formatter"
+check = '''bin=$(compgen -c clang-format | grep -E "^clang-format(-[0-9]+)?$" | sort -V | tail -n1) && "$bin" --version'''
 
 [install.default]
 pkg = "clang-format"

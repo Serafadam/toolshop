@@ -1,6 +1,7 @@
 name = "python-venv"
 category = "Python"
 summary = "Python virtual environments"
+check = '''python3 -m venv /tmp/venv-check && /tmp/venv-check/bin/python -c pass'''
 
 [install.default]
 pkg = "python3-venv"

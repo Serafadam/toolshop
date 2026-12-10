@@ -1,6 +1,7 @@
 name = "tmux"
 category = "Shell"
 summary = "Terminal multiplexer"
+check = '''tmux -V'''
 
 [install.default]
 pkg = "tmux"

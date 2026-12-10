@@ -1,6 +1,7 @@
 name = "zsh"
 category = "Shell"
 summary = "Z shell"
+check = '''zsh --version'''
 
 [install.default]
 pkg = "zsh"

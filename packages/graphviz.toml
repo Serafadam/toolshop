@@ -1,6 +1,7 @@
 name = "graphviz"
 category = "Core"
 summary = "Graph rendering (doxygen diagrams, rqt_graph-style plots)"
+check = '''dot -V'''
 
 [install.default]
 pkg = "graphviz"

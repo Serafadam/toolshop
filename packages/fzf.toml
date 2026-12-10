@@ -2,6 +2,7 @@ name = "fzf"
 category = "Shell"
 summary = "Fuzzy finder (prebuilt release binary)"
 requires = ["git", "curl", "wget"]
+check = '''fzf --version'''
 
 # Idempotent: the target directory is cleared first, so rebuilding on top of an image
 # that already has fzf works. `install` downloads the release binary into

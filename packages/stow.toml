@@ -1,6 +1,7 @@
 name = "stow"
 category = "Core"
 summary = "Symlink farm manager for dotfiles"
+check = '''stow --version'''
 
 [install.default]
 pkg = "stow"

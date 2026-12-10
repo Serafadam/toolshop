@@ -2,6 +2,7 @@ name = "uv"
 category = "Python"
 summary = "Fast Python package manager"
 requires = ["pip"]
+check = '''uv --version'''
 
 # Debian/Ubuntu mark the system interpreter as externally managed (PEP 668). The recipes pass
 # `--system` themselves; this switch is exported so the shells you open in the container can
@@ -10,10 +11,11 @@ requires = ["pip"]
 [env]
 UV_BREAK_SYSTEM_PACKAGES = "1"
 
-# Older images only need a pip because their Python is too old for a distro package.
+# Fedora packages uv, so dnf is used there. Ubuntu does not package it in *any* release (22.04,
+# 24.04, 25.10 — checked), so apt images get it from PyPI instead; asking apt for `uv` fails
+# with "E: Unable to locate package uv". The pip install tries the plain form first because
+# pip 22 (Ubuntu 22.04) does not know `--break-system-packages`.
 [install.default]
-script = '''pip3 install uv --break-system-packages'''
-
-# Newer Ubuntu bases ship uv themselves, which is cheaper than a pip install.
-[install.lyrical]
-pkg = "uv"
+script = '''pip_uv() { pip3 install uv || pip3 install --break-system-packages uv; } \
+    && if command -v dnf >/dev/null && dnf install -y uv; then :; else pip_uv; fi \
+    && uv --version'''

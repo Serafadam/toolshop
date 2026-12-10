@@ -1,6 +1,7 @@
 name = "clangd"
 category = "C/C++"
 summary = "C/C++ language server"
+check = '''bin=$(compgen -c clangd | grep -E "^clangd(-[0-9]+)?$" | sort -V | tail -n1) && "$bin" --version'''
 
 # Ubuntu ships versioned clang packages; match the one in each ROS distro.
 [install.default]

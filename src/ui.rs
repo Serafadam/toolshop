@@ -214,8 +214,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     // obvious something is happening even when the log is not in view. Each effect carries
     // its own area (see `App::sync_build_effects`), so one pass advances them all.
     if app.view == View::Builder && app.info_open {
-        let area = render_package_info(app, body_area, frame);
+        let (area, scroll_max) = render_package_info(app, body_area, frame);
         app.hit.info_popup = area;
+        app.info_scroll_max = scroll_max;
+        app.info_scroll = app.info_scroll.min(scroll_max);
         if app.animation
             && let Some(effect) = &mut app.info_effect
         {
@@ -264,9 +266,13 @@ fn render_options_widget(app: &App, area: Rect, frame: &mut Frame) {
 }
 
 /// Centered description window for the package under the cursor.
-fn render_package_info(app: &App, area: Rect, frame: &mut Frame) -> Rect {
+///
+/// Returns the popup's area and how far its content can scroll. Scripts are shown line by
+/// line as they appear in the Containerfile; when the text is taller than the screen the
+/// popup scrolls (PgUp/PgDn, mouse wheel) and its title shows the position.
+fn render_package_info(app: &App, area: Rect, frame: &mut Frame) -> (Rect, u16) {
     let Some(info) = app.package_info() else {
-        return Rect::ZERO;
+        return (Rect::ZERO, 0);
     };
 
     let title = format!(" {} ", info.name);
@@ -315,10 +321,18 @@ fn render_package_info(app: &App, area: Rect, frame: &mut Frame) -> Rect {
                 Span::raw("")
             },
         ]),
-        Line::from(vec![
-            Span::styled("command   ", label_style()),
-            Span::raw(info.value.as_str()),
-        ]),
+        // A script is shown in full below; inlined here its line breaks would be lost.
+        if info.script.is_some() {
+            Line::from(vec![
+                Span::styled("command   ", label_style()),
+                Span::styled("shell script, see below", THEME.muted()),
+            ])
+        } else {
+            Line::from(vec![
+                Span::styled("command   ", label_style()),
+                Span::raw(info.value.as_str()),
+            ])
+        },
         Line::from(vec![
             Span::styled("requires  ", label_style()),
             Span::raw(requires),
@@ -333,17 +347,7 @@ fn render_package_info(app: &App, area: Rect, frame: &mut Frame) -> Rect {
         ]),
     ];
 
-    if let Some(script) = &info.script {
-        lines.push(Line::raw(""));
-        lines.push(Line::styled("script", label_style()));
-        for line in script.lines().take(6) {
-            lines.push(Line::styled(
-                format!("  {line}"),
-                Style::new().fg(Color::DarkGray),
-            ));
-        }
-    }
-
+    // Availability comes before the script, so it is visible without scrolling.
     if !info.available {
         lines.push(Line::raw(""));
         lines.push(Line::styled(
@@ -352,13 +356,43 @@ fn render_package_info(app: &App, area: Rect, frame: &mut Frame) -> Rect {
         ));
     }
 
-    // Height follows the content, so the window stays small.
-    let height = (lines.len() as u16 + 2).min(area.height.saturating_sub(2));
-    let popup = centered_fixed(area, 62, height);
+    if let Some(script) = &info.script {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled("script", label_style()));
+        for line in script.lines() {
+            lines.push(Line::styled(format!("  {line}"), THEME.text()));
+        }
+    }
+
+    // Width leaves room for typical script lines; height follows the wrapped content, so a
+    // short description stays a small window and a long script fills the screen and scrolls.
+    let width = centered_fixed(area, 80, 1).width;
+    let inner_width = width.saturating_sub(4); // borders + horizontal padding
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let content_height = u16::try_from(paragraph.line_count(inner_width)).unwrap_or(u16::MAX);
+    let height = content_height
+        .saturating_add(2)
+        .min(area.height.saturating_sub(2));
+    let visible = height.saturating_sub(2);
+    let scroll_max = content_height.saturating_sub(visible);
+    let scroll = app.info_scroll.min(scroll_max);
+    let popup = centered_fixed(area, 80, height);
     frame.render_widget(Clear, popup);
 
+    let mut title_line = vec![Span::styled(title, THEME.window_title())];
+    if scroll_max > 0 {
+        title_line.push(Span::styled(
+            format!(
+                "lines {}-{} of {content_height} · PgUp/PgDn ",
+                scroll + 1,
+                (scroll + visible).min(content_height)
+            ),
+            THEME.muted(),
+        ));
+    }
+
     let block = Block::default()
-        .title(Line::styled(title, THEME.window_title()))
+        .title(Line::from(title_line))
         .title_bottom(Line::styled(
             " m method · e edit · v version · r reset · i/Esc close ",
             THEME.muted(),
@@ -369,13 +403,8 @@ fn render_package_info(app: &App, area: Rect, frame: &mut Frame) -> Rect {
         .style(THEME.surface())
         .padding(ratatui::widgets::Padding::horizontal(1));
 
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(block)
-            .wrap(Wrap { trim: false }),
-        popup,
-    );
-    popup
+    frame.render_widget(paragraph.block(block).scroll((scroll, 0)), popup);
+    (popup, scroll_max)
 }
 
 /// Single-line input overlay: image reference plus family, or an install command.
@@ -483,7 +512,7 @@ fn footer_hints(app: &App) -> &'static str {
 
     match app.view {
         View::Builder if app.info_open => {
-            "m method · e edit · v version · r reset · i/Esc close · q quit"
+            "m method · e edit · v version · r reset · PgUp/PgDn scroll · i/Esc close · q quit"
         }
         View::Builder => match app.focus {
             Focus::Distro => {
@@ -769,7 +798,7 @@ fn render_toolboxes(app: &mut App, area: Rect, frame: &mut Frame) {
     app.hit.toolboxes = list_area;
     app.hit.toolbox_details = details_area;
 
-    let title = format!("Toolboxes ({})", app.toolboxes.len());
+    let title = format!("Toolbox templates ({})", app.toolboxes.len());
     let labels: Vec<String> = app.toolboxes.iter().map(Toolbox::label).collect();
     let statuses: Vec<&ToolboxStatus> = app
         .toolboxes
@@ -835,7 +864,7 @@ fn toolbox_details(toolbox: &Toolbox) -> String {
 
     let mut text = format!(
         "Image:      {}\nOrigin:     toolshop build v{}\nDistro:     {} ({}) from {}\n\
-         Created:    {} ({})\nStatus:     {}\nContainers: {}\nManifest:   {}\n\nPackages ({}):\n",
+         Created:    {} ({})\nStatus:     {}\nToolboxes: {}\nManifest:   {}\n\nPackages ({}):\n",
         manifest.image,
         manifest.tool_version,
         manifest.distro.name,
@@ -852,21 +881,34 @@ fn toolbox_details(toolbox: &Toolbox) -> String {
     if manifest.packages.is_empty() {
         text.push_str("  (no packages)\n");
     }
-    for package in &manifest.packages {
-        let version = if package.version.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", package.version)
+    text.push_str(&package_rows(&manifest.packages));
+
+    text
+}
+
+/// One aligned line per package: name, version (when any package has one), install method.
+///
+/// The version gets a column of its own, sized to the longest one, so a pinned package does
+/// not push its install method out of line (`harmonicpkg: …`).
+fn package_rows(packages: &[crate::manifest::ManifestPackage]) -> String {
+    let version_width = packages
+        .iter()
+        .map(|package| package.version.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut rows = String::new();
+    for package in packages {
+        let version = match version_width {
+            0 => String::new(),
+            width => format!("{:<width$} ", package.version),
         };
-        text.push_str(&format!(
-            "  {:<20}{}{}\n",
+        rows.push_str(&format!(
+            "  {:<19} {version}{}\n",
             package.name,
-            version,
             package.install_label()
         ));
     }
-
-    text
+    rows
 }
 
 /// Human readable status; `tracked` is false for images without a manifest.
@@ -910,6 +952,7 @@ mod tests {
                 },
             )]),
             env: BTreeMap::new(),
+            check: String::new(),
         }
     }
 
@@ -1238,6 +1281,31 @@ mod tests {
     }
 
     #[test]
+    fn toolbox_package_rows_keep_the_version_in_its_own_column() {
+        use crate::manifest::ManifestPackage;
+        let row = |name: &str, version: &str, pkg: &str| ManifestPackage {
+            name: name.to_string(),
+            version: version.to_string(),
+            pkg: Some(pkg.to_string()),
+            script: None,
+        };
+        let rows = package_rows(&[
+            row("htop", "", "htop"),
+            row("ignition-gazebo", "harmonic", "ros-lyrical-ros-gz"),
+        ]);
+        let lines: Vec<&str> = rows.lines().collect();
+        assert_eq!(lines[0], "  htop                         pkg: htop");
+        assert_eq!(
+            lines[1],
+            "  ignition-gazebo     harmonic pkg: ros-lyrical-ros-gz"
+        );
+
+        // Without any version there is no empty column.
+        let rows = package_rows(&[row("htop", "", "htop")]);
+        assert_eq!(rows, "  htop                pkg: htop\n");
+    }
+
+    #[test]
     fn info_popup_renders_the_description() {
         let mut app = app();
         app.toggle_info();
@@ -1284,6 +1352,90 @@ mod tests {
         let after = screen(&mut app, 160, 30);
         assert!(after.contains("script"), "{after}");
         assert!(after.contains("overridden"), "{after}");
+    }
+
+    fn bundled_app() -> App {
+        let catalog = Catalog::load().expect("bundled catalog");
+        let (log_tx, _log_rx) = mpsc::channel(8);
+        let (distro_tx, _distro_rx) = mpsc::channel(8);
+        let (toolbox_tx, _toolbox_rx) = mpsc::channel(8);
+        let mut app = App::new(catalog, Distro::predefined(), log_tx, distro_tx, toolbox_tx);
+        app.animation = false;
+        app
+    }
+
+    #[test]
+    fn info_popup_shows_scripts_line_by_line() {
+        let mut app = bundled_app();
+        select_ubuntu_2404(&mut app);
+        select_package(&mut app, "genesis");
+        app.toggle_info();
+        let screen = screen(&mut app, 160, 45);
+
+        // Each script line keeps its own row: the line breaks are not flattened into one
+        // paragraph with the `\` continuations in the middle of it.
+        assert!(screen.contains("shell script, see below"), "{screen}");
+        let rows: Vec<&str> = screen.lines().collect();
+        let first = rows
+            .iter()
+            .position(|row| row.contains("if command -v apt-get >/dev/null; then \\"))
+            .expect("the script's first line has a row of its own");
+        assert!(
+            rows[first + 1].contains("apt-get update && apt-get install -y"),
+            "the next script line is on the next row: {screen}"
+        );
+        assert!(!screen.contains("then \\         apt-get"), "{screen}");
+        // Short enough to fit: no scroll position in the title.
+        assert!(!screen.contains("PgUp/PgDn ━"), "{screen}");
+        assert_eq!(app.info_scroll_max, 0);
+        // The rows after the command are not pushed out of the window.
+        assert!(screen.contains("requires  uv"), "{screen}");
+        assert!(screen.contains("state     "), "{screen}");
+    }
+
+    #[test]
+    fn long_scripts_scroll_inside_the_info_popup() {
+        let mut app = bundled_app();
+        select_ubuntu_2404(&mut app);
+        select_package(&mut app, "isaac-sim");
+        app.toggle_info();
+
+        let top = screen(&mut app, 120, 30);
+        assert!(app.info_scroll_max > 0, "isaac-sim does not fit in 30 rows");
+        assert!(top.contains("lines 1-"), "the position is shown: {top}");
+        // Everything above the script is visible before scrolling.
+        assert!(top.contains("requires  "), "{top}");
+        assert!(top.contains("state     "), "{top}");
+        let last_line = app
+            .package_info()
+            .and_then(|info| info.script)
+            .and_then(|script| script.lines().last().map(|line| line.trim().to_string()))
+            .expect("isaac-sim has a script");
+        assert!(
+            !top.contains(&last_line),
+            "the end is below the fold: {top}"
+        );
+
+        // Scrolling stops at the end, which is then on screen.
+        for _ in 0..50 {
+            app.scroll_info(true, 10);
+            screen(&mut app, 120, 30);
+        }
+        assert_eq!(app.info_scroll, app.info_scroll_max);
+        let bottom = screen(&mut app, 120, 30);
+        assert!(bottom.contains(&last_line), "{bottom}");
+
+        // Back up, and moving to another package starts at the top again.
+        app.scroll_info(false, u16::MAX);
+        assert_eq!(app.info_scroll, 0);
+        app.scroll_info(true, 5);
+        app.move_down();
+        assert_eq!(app.info_scroll, 0);
+        // Reopening also starts at the top.
+        app.scroll_info(true, 5);
+        app.toggle_info();
+        app.toggle_info();
+        assert_eq!(app.info_scroll, 0);
     }
 
     #[test]
@@ -1844,6 +1996,7 @@ mod tests {
                         },
                     )]),
                     env: BTreeMap::new(),
+                    check: String::new(),
                 },
             ],
             warnings: vec![],

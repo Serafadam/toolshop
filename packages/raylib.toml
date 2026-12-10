@@ -1,0 +1,44 @@
+name = "raylib"
+category = "Graphics"
+version = "6.2"
+summary = "Simple C library for games and graphics (prebuilt, headers + libs)"
+requires = ["curl"]
+check = '''test -f /usr/local/include/raylib.h && ls /usr/local/lib/libraylib.*'''
+
+# Fedora's pkg-config and dynamic linker do not search /usr/local (Debian's do), so a library
+# unpacked there would be invisible to `pkg-config` and to programs linked against it. The path
+# is prepended to the default search list, so it changes nothing on Debian/Ubuntu.
+[env]
+PKG_CONFIG_PATH = "/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig"
+
+# Upstream publishes ready-made tarballs for amd64 and arm64, so nothing is compiled here and
+# the version is the same on every distro (Fedora packages an older 5.x). `{{arch:amd64,arm64}}`
+# picks the asset for the machine podman builds on.
+#
+# The X11/OpenGL development packages are what an application links `-lraylib` against; they
+# are installed with whichever package manager the distro has, so one recipe covers apt and
+# dnf images.
+[install.default]
+script = '''RAYLIB_VERSION={{version}} \
+    && rm -rf "/tmp/raylib-${RAYLIB_VERSION}" /tmp/raylib.tar.gz \
+    && if command -v apt-get >/dev/null; then \
+         apt-get update && apt-get install -y --no-install-recommends \
+           libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev; \
+       else \
+         dnf install -y libX11-devel libXrandr-devel libXi-devel libXcursor-devel \
+           libXinerama-devel mesa-libGL-devel; \
+       fi \
+    && RAYLIB_ARCH={{arch:amd64,arm64}} \
+    && curl -fsSL -o /tmp/raylib.tar.gz \
+        "https://github.com/raysan5/raylib/releases/download/${RAYLIB_VERSION}/raylib-${RAYLIB_VERSION}_linux_${RAYLIB_ARCH}.tar.gz" \
+    && if [ "${RAYLIB_VERSION}" = "6.2" ]; then \
+         case "${RAYLIB_ARCH}" in \
+           amd64) echo "586bbc32f3596d439382b1c5dbc6c1c573eb7e1d00fe92be7d4deb116883720d  /tmp/raylib.tar.gz" | sha256sum -c - ;; \
+           arm64) echo "281f3456c9e11c090442f5c1ca923c2c272c8fe53e6693fcd22f07c52f76da5a  /tmp/raylib.tar.gz" | sha256sum -c - ;; \
+         esac; \
+       else echo "warning: no pinned checksum for raylib ${RAYLIB_VERSION}, download not verified" >&2; fi \
+    && tar zxf /tmp/raylib.tar.gz -C /usr/local --strip-components=1 \
+    && echo /usr/local/lib > /etc/ld.so.conf.d/toolshop-usr-local.conf \
+    && ldconfig \
+    && rm -f /tmp/raylib.tar.gz \
+    && grep -q "RAYLIB_VERSION_MAJOR ${RAYLIB_VERSION%%.*}" /usr/local/include/raylib.h'''

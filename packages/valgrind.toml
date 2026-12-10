@@ -1,6 +1,7 @@
 name = "valgrind"
 category = "C/C++"
 summary = "Memory and thread error detector"
+check = '''valgrind --version'''
 
 [install.default]
 pkg = "valgrind"

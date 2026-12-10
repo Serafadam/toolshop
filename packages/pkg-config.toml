@@ -1,6 +1,7 @@
 name = "pkg-config"
 category = "Core"
 summary = "Library discovery for build systems"
+check = '''pkg-config --version'''
 
 [install.default]
 pkg = "pkg-config"

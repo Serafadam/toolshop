@@ -2,6 +2,7 @@ name = "lazygit"
 category = "Git"
 summary = "Terminal UI for git"
 requires = ["curl"]
+check = '''lazygit --version'''
 
 # Upstream release tarball: Debian/Ubuntu often lag far behind. `{{arch:…}}` picks the
 # x86_64 or arm64 asset for the machine the image is built on.

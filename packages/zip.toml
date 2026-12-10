@@ -1,6 +1,7 @@
 name = "zip"
 category = "Files"
 summary = "ZIP archiving (pairs with unzip)"
+check = '''zip -v'''
 
 [install.default]
 pkg = "zip"

@@ -2,6 +2,7 @@ name = "bear"
 category = "Core"
 summary = "Generates compile_commands.json for clangd"
 requires = ["cmake"]
+check = '''bear --version'''
 
 [install.default]
 pkg = "bear"

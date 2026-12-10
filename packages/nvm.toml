@@ -2,6 +2,7 @@ name = "nvm"
 category = "Node"
 summary = "Node.js LTS via nvm"
 requires = ["git", "curl"]
+check = '''node --version && npm --version && . "$NVM_DIR/nvm.sh" && nvm --version'''
 
 # nvm lives in $NVM_DIR; a stable `node` symlink lets the generated PATH entry
 # ($NVM_DIR/node/bin) work without sourcing nvm.sh in every shell.

@@ -5,6 +5,8 @@ pub mod container_builder;
 pub mod distro;
 pub mod engine;
 pub mod event;
+#[cfg(test)]
+mod install_tests;
 pub mod manifest;
 pub mod state;
 pub mod theme;

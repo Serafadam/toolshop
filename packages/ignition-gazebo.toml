@@ -3,6 +3,7 @@ category = "Simulation"
 version = "harmonic"
 summary = "Gazebo Sim (gz-sim), formerly Ignition Gazebo"
 requires = []
+check = '''if command -v ros2 >/dev/null; then ros2 pkg prefix ros_gz_sim; else gz sim --versions; fi'''
 
 # ROS distros ship the ROS integration metapackage, which pulls in the matching gz-sim.
 [install.jazzy]

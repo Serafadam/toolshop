@@ -1,6 +1,7 @@
 name = "cmake"
 category = "Core"
 summary = "Cross-platform build system"
+check = '''cmake --version'''
 
 [install.default]
 pkg = "cmake"

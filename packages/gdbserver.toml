@@ -2,6 +2,7 @@ name = "gdbserver"
 category = "C/C++"
 summary = "Remote debugging stub (attach to a process inside the container)"
 requires = ["gdb"]
+check = '''gdbserver --version'''
 
 [install.default]
 pkg = "gdbserver"

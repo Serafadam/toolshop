@@ -3,6 +3,7 @@ category = "Simulation"
 version = "3.17.0"
 summary = "MuJoCo physics engine: C library, Python bindings and the `simulate` viewer"
 requires = ["uv"]
+check = '''test -x /opt/toolbox/mujoco/bin/simulate && python3 -c "import mujoco; print(mujoco.__version__)"'''
 
 # Works everywhere Python does, so this is a `default` entry: the release tarball provides
 # the C library/headers and the `simulate` GUI (checksum-verified, unpacked under

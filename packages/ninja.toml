@@ -1,6 +1,7 @@
 name = "ninja"
 category = "Core"
 summary = "Small, fast build system"
+check = '''ninja --version'''
 
 [install.default]
 pkg = "ninja-build"

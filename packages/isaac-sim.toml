@@ -3,6 +3,7 @@ category = "Simulation"
 version = "6.2.0.0"
 summary = "NVIDIA Isaac Sim (pip, several GB, needs a GPU)"
 requires = ["uv"]
+check = '''OMNI_KIT_ALLOW_ROOT=1 isaacsim --help > /dev/null'''
 
 # Isaac Sim refuses to run until the Omniverse EULA is accepted; setting the variable
 # accepts it for every shell in the image (and for anything that boots Kit at build time).

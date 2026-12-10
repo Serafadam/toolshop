@@ -1,6 +1,7 @@
 name = "manpages"
 category = "Core"
 summary = "Linux manual pages"
+check = '''man -w 2 open || ls /usr/share/man/man2/open.2*'''
 
 [install.default]
 pkg = "manpages"

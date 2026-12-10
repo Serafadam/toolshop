@@ -1,6 +1,7 @@
 name = "direnv"
 category = "Shell"
 summary = "Per-directory environment (source a ROS workspace on cd)"
+check = '''direnv version'''
 
 [install.default]
 pkg = "direnv"

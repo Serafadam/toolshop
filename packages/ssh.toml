@@ -1,6 +1,7 @@
 name = "ssh"
 category = "Network"
 summary = "OpenSSH client"
+check = '''ssh -V'''
 
 # Debian/Ubuntu package name differs from the command name.
 [install.default]

@@ -124,6 +124,9 @@ pub struct Package {
     pub install: BTreeMap<String, InstallSpec>,
     /// Environment variables the image needs for this package (emitted as `ENV` lines).
     pub env: BTreeMap<String, String>,
+    /// Shell command that exits 0 when the package works inside a finished image. Not part of
+    /// the Containerfile: the install tests run it in a container started from the image.
+    pub check: String,
 }
 
 impl Package {
@@ -455,6 +458,8 @@ struct PackageFile {
     category: String,
     #[serde(default)]
     requires: Vec<String>,
+    #[serde(default)]
+    check: String,
     install: BTreeMap<String, RawInstall>,
 }
 
@@ -550,6 +555,7 @@ fn parse_package(contents: &str) -> Result<Package> {
         requires: file.requires,
         install,
         env: file.env,
+        check: file.check.trim().to_string(),
     })
 }
 
@@ -639,6 +645,7 @@ mod tests {
                 },
             )]),
             env: BTreeMap::new(),
+            check: String::new(),
         };
         assert!(!never.is_available_on(&distro(DistroFamily::Ros, "jazzy")));
     }
@@ -1024,6 +1031,273 @@ mod tests {
     }
 
     #[test]
+    fn sdl3_builds_from_source_and_uses_the_fedora_package() {
+        let catalog = Catalog::load_from_dirs(&[]).unwrap();
+        let sdl = catalog.get("sdl3").expect("sdl3 is in the catalog");
+
+        assert_eq!(category_of(sdl), "Graphics");
+        assert_eq!(sdl.version, "3.4.20");
+        assert!(
+            accepts_version(sdl),
+            "the script takes {{version}}, so --package-version works"
+        );
+        for tool in ["cmake", "build-essential", "curl", "pkg-config"] {
+            assert!(
+                sdl.requires.iter().any(|requirement| requirement == tool),
+                "sdl3 needs {tool}"
+            );
+        }
+
+        // Apt distributions have no SDL3 package, so the source build is what they get.
+        for case in [
+            distro(DistroFamily::Ros, "jazzy"),
+            distro(DistroFamily::Ubuntu, "24.04"),
+            distro(DistroFamily::Ubuntu, "22.04"),
+            distro(DistroFamily::Other, "dev-box"),
+        ] {
+            let Some(InstallSpec::Script { script }) = sdl.install_for(&case) else {
+                panic!("{case:?} should build sdl3 from source");
+            };
+            assert!(script.contains("SDL3_VERSION={{version}}"), "{script}");
+            assert!(
+                script.contains(
+                    "releases/download/release-${SDL3_VERSION}/SDL3-${SDL3_VERSION}.tar.gz"
+                ),
+                "{script}"
+            );
+            // The pinned release is verified; other versions are downloaded unchecked.
+            assert!(
+                script.contains("f3bb06f55bed9557227a700af2ea62e49497ebdf58037732a731a5fb3ef8581f"),
+                "{script}"
+            );
+            assert!(script.contains("sha256sum -c -"), "{script}");
+            // Windowing must be compiled in, never silently dropped.
+            assert!(!script.contains("SDL_UNIX_CONSOLE_BUILD"), "{script}");
+            assert!(script.contains("libx11-dev"), "{script}");
+            assert!(script.contains("libwayland-dev"), "{script}");
+            assert!(
+                script.contains("-DCMAKE_INSTALL_PREFIX=/usr/local"),
+                "{script}"
+            );
+            assert!(script.contains("-DSDL_TESTS=OFF"), "{script}");
+            assert!(script.contains("cmake --install"), "{script}");
+            assert!(
+                script.contains("ldconfig"),
+                "the new library is registered: {script}"
+            );
+            assert!(
+                script.contains("pkg-config --modversion sdl3"),
+                "the install is verified: {script}"
+            );
+            // Source tree and build directory do not survive in the layer.
+            assert!(
+                script.contains("rm -rf \"/tmp/SDL3-${SDL3_VERSION}\" /tmp/sdl3-build"),
+                "{script}"
+            );
+        }
+
+        // Fedora packages SDL3, so it is not built there.
+        for name in ["41", "43", "44"] {
+            assert_eq!(
+                sdl.install_for(&distro(DistroFamily::Fedora, name)),
+                Some(&InstallSpec::PackageManager {
+                    pkg: "SDL3-devel".to_string()
+                }),
+                "Fedora {name}"
+            );
+        }
+    }
+
+    #[test]
+    fn raylib_installs_the_prebuilt_tarball_for_both_arches() {
+        let catalog = Catalog::load_from_dirs(&[]).unwrap();
+        let raylib = catalog.get("raylib").expect("raylib is in the catalog");
+
+        assert_eq!(category_of(raylib), "Graphics");
+        assert_eq!(raylib.version, "6.2");
+        assert!(accepts_version(raylib), "{{version}} is used");
+        assert!(
+            raylib
+                .requires
+                .iter()
+                .any(|requirement| requirement == "curl")
+        );
+
+        let distro = distro(DistroFamily::Ubuntu, "24.04");
+        let Some(InstallSpec::Script { script }) = raylib.install_for(&distro) else {
+            panic!("raylib installs from a script");
+        };
+        // Upstream ships one tarball per architecture, picked at build time.
+        assert!(
+            script.contains("RAYLIB_ARCH={{arch:amd64,arm64}}"),
+            "{script}"
+        );
+        // Upstream names the assets `raylib-6.2_linux_amd64.tar.gz`: underscore, not dash.
+        assert!(script.contains("_linux_${RAYLIB_ARCH}.tar.gz"), "{script}");
+        assert!(
+            script.contains("586bbc32f3596d439382b1c5dbc6c1c573eb7e1d00fe92be7d4deb116883720d"),
+            "{script}"
+        );
+        assert!(
+            script.contains("281f3456c9e11c090442f5c1ca923c2c272c8fe53e6693fcd22f07c52f76da5a"),
+            "{script}"
+        );
+        assert!(script.contains("sha256sum -c -"), "{script}");
+        // Headers and libraries land where the compiler looks for them.
+        assert!(
+            script.contains("tar zxf /tmp/raylib.tar.gz -C /usr/local --strip-components=1"),
+            "{script}"
+        );
+        assert!(script.contains("ldconfig"), "{script}");
+        assert!(
+            script.contains(
+                "grep -q \"RAYLIB_VERSION_MAJOR ${RAYLIB_VERSION%%.*}\" /usr/local/include/raylib.h"
+            ),
+            "the installed header is verified: {script}"
+        );
+        // Link-time dependencies are installed with whichever manager exists.
+        assert!(script.contains("libx11-dev"), "{script}");
+        assert!(
+            script.contains("libX11-devel"),
+            "Fedora names too: {script}"
+        );
+        assert!(script.contains("dnf install -y"), "{script}");
+    }
+
+    #[test]
+    fn sfml_installs_the_x86_64_binary_and_says_so_elsewhere() {
+        let catalog = Catalog::load_from_dirs(&[]).unwrap();
+        let sfml = catalog.get("sfml").expect("sfml is in the catalog");
+
+        assert_eq!(category_of(sfml), "Graphics");
+        assert_eq!(sfml.version, "3.1.0");
+
+        let distro = distro(DistroFamily::Ubuntu, "24.04");
+        let Some(InstallSpec::Script { script }) = sfml.install_for(&distro) else {
+            panic!("sfml installs from a script");
+        };
+        // SFML publishes only an x86_64 Linux build; other machines are told why.
+        assert!(
+            script.contains("[ \"$(uname -m)\" = x86_64 ]"),
+            "the arch guard comes first: {script}"
+        );
+        assert!(
+            script.contains("build it from source on $(uname -m)"),
+            "{script}"
+        );
+        assert!(
+            script.contains("SFML-${SFML_VERSION}-linux-gcc-64-bit.tar.gz"),
+            "{script}"
+        );
+        assert!(
+            script.contains("d2ac8bb63aee77b833d84fcdbc489dbdf17f57f2c8fe2216e6b02996875377e3"),
+            "{script}"
+        );
+        assert!(script.contains("sha256sum -c -"), "{script}");
+        assert!(
+            script.contains("-C /usr/local --strip-components=1"),
+            "{script}"
+        );
+        assert!(script.contains("ldconfig"), "{script}");
+        assert!(
+            script.contains("pkg-config --modversion sfml-graphics"),
+            "the pkg-config files must resolve: {script}"
+        );
+        assert!(script.contains("libopenal-dev"), "{script}");
+        assert!(script.contains("openal-soft-devel"), "{script}");
+    }
+
+    #[test]
+    fn sokol_installs_the_pinned_headers() {
+        let catalog = Catalog::load_from_dirs(&[]).unwrap();
+        let sokol = catalog.get("sokol").expect("sokol is in the catalog");
+
+        assert_eq!(category_of(sokol), "Graphics");
+        assert_eq!(sokol.version, "f3a4229", "a commit, not a release");
+
+        let distro = distro(DistroFamily::Ubuntu, "24.04");
+        let Some(InstallSpec::Script { script }) = sokol.install_for(&distro) else {
+            panic!("sokol installs from a script");
+        };
+        // Header-only: nothing is compiled, the headers are what gets installed.
+        assert!(
+            script.contains("https://github.com/floooh/sokol/archive/${SOKOL_COMMIT}.tar.gz"),
+            "{script}"
+        );
+        assert!(
+            script.contains("95570a918b2d84793447827894a945e02892a40cb6531b7f3885725f1f789dd8"),
+            "{script}"
+        );
+        assert!(
+            script.contains("mkdir -p /usr/local/include/sokol"),
+            "{script}"
+        );
+        assert!(
+            // GitHub names the archive's top directory after the full commit hash, so the
+            // short one cannot address it: strip it instead.
+            script.contains("--strip-components=1")
+                && script.contains("cp /tmp/sokol-src/sokol_*.h /usr/local/include/sokol/"),
+            "{script}"
+        );
+        assert!(script.contains("util/sokol_*.h"), "{script}");
+        assert!(
+            script.contains("grep -q \"sg_setup\" /usr/local/include/sokol/sokol_gfx.h"),
+            "the headers are verified: {script}"
+        );
+        // sokol_app needs X11/GL to compile, sokol_audio defaults to ALSA.
+        assert!(script.contains("libx11-dev"), "{script}");
+        assert!(script.contains("libasound2-dev"), "{script}");
+        assert!(script.contains("alsa-lib-devel"), "{script}");
+        assert!(
+            script.contains("rm -rf /tmp/sokol.tar.gz /tmp/sokol-src"),
+            "the checkout does not survive in the layer: {script}"
+        );
+    }
+
+    /// Every `[ "${VAR}" = "<pinned>" ]` guard in front of a `sha256sum` must name the
+    /// package's catalog version: bumping `version` without the guard would otherwise skip
+    /// the checksum for the very version the catalog installs.
+    #[test]
+    fn checksum_guards_pin_the_catalog_version() {
+        let catalog = Catalog::load_from_dirs(&[]).unwrap();
+        let mut guarded = Vec::new();
+        for package in &catalog.packages {
+            for spec in package.install.values() {
+                let InstallSpec::Script { script } = spec else {
+                    continue;
+                };
+                if !script.contains("sha256sum") {
+                    continue;
+                }
+                // The old `!=` form skipped verification silently; it must not come back.
+                assert!(
+                    !script.contains("\" != \""),
+                    "{}: use `if [ … = … ]; then sha256sum …; else echo warning …; fi`",
+                    package.name
+                );
+                for (index, _) in script.match_indices("}\" = \"") {
+                    let rest = &script[index + "}\" = \"".len()..];
+                    let pinned = &rest[..rest.find('"').expect("closing quote")];
+                    assert_eq!(
+                        pinned, package.version,
+                        "{}: the checksum guard pins {pinned} but the catalog installs {}",
+                        package.name, package.version
+                    );
+                    assert!(
+                        script.contains("download not verified"),
+                        "{}: an unpinned version must be reported, not skipped silently",
+                        package.name
+                    );
+                    guarded.push(package.name.as_str());
+                }
+            }
+        }
+        for name in ["sdl3", "raylib", "sfml", "sokol"] {
+            assert!(guarded.contains(&name), "{name} has a checksum guard");
+        }
+    }
+
+    #[test]
     fn environment_variable_names_and_values_are_validated() {
         for good in ["FOO", "_FOO", "FOO_BAR", "FOO1", "a"] {
             assert!(is_valid_env_name(good), "{good} is a valid name");
@@ -1163,11 +1437,29 @@ mod tests {
             assert!(
                 script.contains(
                     "uv pip install --system --break-system-packages --no-cache \
-                     \"genesis-world==1.4.5\""
+                     \"genesis-world=={{version}}\" torch"
                 ),
-                "PEP 668 must be bypassed explicitly: {script}"
+                "PEP 668 must be bypassed explicitly, and PyTorch is not a declared \
+                 dependency of genesis-world: {script}"
             );
-            assert!(script.contains("importlib.metadata"), "verified: {script}");
+            // Reading the metadata passed even when the module could not be imported.
+            assert!(
+                script.contains("python3 -c \"import genesis"),
+                "the module itself is imported: {script}"
+            );
+            // The wheels dlopen system GL/EGL; minimal images lack them.
+            for library in [
+                "libgl1",
+                "libopengl0",
+                "libegl1",
+                "libglib2.0-0",
+                "libgomp1",
+            ] {
+                assert!(script.contains(library), "{library}: {script}");
+            }
+            for library in ["mesa-libGL", "mesa-libEGL", "libglvnd-opengl", "glib2"] {
+                assert!(script.contains(library), "Fedora {library}: {script}");
+            }
         }
     }
 
@@ -1497,19 +1789,44 @@ mod tests {
     }
 
     #[test]
-    fn script_packages_can_be_replaced_by_family_packages() {
+    fn uv_never_asks_apt_for_a_package_it_does_not_have() {
         let catalog = Catalog::load_from_dirs(&[]).unwrap();
         let uv = catalog.get("uv").unwrap();
+
+        // No Ubuntu release packages `uv`, so every apt-based distro must install it from
+        // PyPI: a `pkg = "uv"` entry here fails with "E: Unable to locate package uv".
+        for case in [
+            distro(DistroFamily::Ros, "jazzy"),
+            distro(DistroFamily::Ros, "lyrical"),
+            distro(DistroFamily::Ubuntu, "24.04"),
+            distro(DistroFamily::Ubuntu, "22.04"),
+            distro(DistroFamily::Other, "dev-box"),
+        ] {
+            let Some(InstallSpec::Script { script }) = uv.install_for(&case) else {
+                panic!("{case:?} must install uv from PyPI, not from a package manager");
+            };
+            assert!(script.contains("pip3 install uv"), "{script}");
+            // pip 22 (Ubuntu 22.04) predates the flag, so the plain form is tried first.
+            assert!(
+                script.contains("pip3 install uv || pip3 install --break-system-packages uv"),
+                "{script}"
+            );
+            // Fedora does package it, and the fallback keeps dnf images without it working.
+            assert!(
+                script.contains("command -v dnf") && script.contains("dnf install -y uv"),
+                "{script}"
+            );
+            assert!(
+                script.contains("uv --version"),
+                "the install is verified: {script}"
+            );
+        }
+
+        // Fedora also goes through the same script (dnf first, pip as a fallback).
         assert!(matches!(
-            uv.install_for(&distro(DistroFamily::Ros, "jazzy")),
+            uv.install_for(&distro(DistroFamily::Fedora, "44")),
             Some(InstallSpec::Script { .. })
         ));
-        assert_eq!(
-            uv.install_for(&distro(DistroFamily::Ros, "lyrical")),
-            Some(&InstallSpec::PackageManager {
-                pkg: "uv".to_string()
-            })
-        );
     }
 
     #[test]

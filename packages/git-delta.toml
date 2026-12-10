@@ -1,6 +1,7 @@
 name = "git-delta"
 category = "Git"
 summary = "Syntax-highlighted git diffs (delta)"
+check = '''delta --version'''
 
 [install.default]
 pkg = "git-delta"

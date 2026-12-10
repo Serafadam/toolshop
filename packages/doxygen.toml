@@ -1,6 +1,7 @@
 name = "doxygen"
 category = "Core"
 summary = "API documentation from C/C++ sources"
+check = '''doxygen --version'''
 
 [install.default]
 pkg = "doxygen"

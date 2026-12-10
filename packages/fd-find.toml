@@ -1,6 +1,7 @@
 name = "fd-find"
 category = "Files"
 summary = "Fast alternative to find"
+check = '''fdfind --version || fd --version'''
 
 [install.default]
 pkg = "fd-find"

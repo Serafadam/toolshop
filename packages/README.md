@@ -23,6 +23,7 @@ category = "C/C++"        # optional, grouping in the package list (default "Oth
 version = ""              # optional, informational
 summary = "..."           # optional, one-liner shown in the info window
 requires = ["curl"]       # optional, other package names; selected automatically
+check = "clangd --version" # shell command proving the tool works in the finished image
 
 # Required: at least one install entry. `default` applies to every distro that has
 # no entry of its own.
@@ -44,6 +45,14 @@ The lookup for a given distro walks three keys, first match wins:
 3. `install["default"]`
 
 So a package can differ per distro, per family, or not at all.
+
+`check` is not part of the Containerfile. The install tests (`cargo test --release -- --ignored`,
+see the main README) build an image with the package, start a container from it and run the
+command with `bash -c`, through the image's entrypoint (so ROS images have their setup
+sourced). It must exit 0 when the tool works and should print its version: prefer running the
+tool (`rg --version`) over testing that a file exists, and keep it independent of the distro
+(`fdfind --version || fd --version`). Every bundled package must declare one; a unit test
+enforces it.
 
 Python packages installed into the image's interpreter need
 `uv pip install --system --break-system-packages` (or `pip3 install --break-system-packages`):
@@ -111,6 +120,15 @@ target first (`rm -rf /opt/toolbox/<name>`) or passing the tool's own override (
 `RUSTUP_INIT_SKIP_PATH_CHECK=yes` when `cargo`/`rustc` are already on `PATH`, otherwise it
 aborts with *cannot install while Rust is installed*). A final `--version` check is worth
 adding so a broken install fails the build rather than the first session.
+
+Script installs that build from source usually want `/usr/local` instead of the toolbox
+prefix, because CMake, `pkg-config` and the linker look there by default: pass
+`-DCMAKE_INSTALL_PREFIX=/usr/local`, run `ldconfig` when the library is new, and finish with a
+`pkg-config --modversion <name>` (or `<tool> --version`) so a broken build fails the image
+instead of the user's first compile. `sdl3` does this, including installing the X11/Wayland
+development packages its CMake step refuses to configure without. Libraries that ship
+binaries (`raylib`, `sfml`) or are header-only (`sokol`) skip the build entirely and unpack
+into `/usr/local`, pinning a checksum per architecture where the asset differs.
 
 Script installs should land under `/opt/toolbox/<package>`. toolshop watches the generated
 scripts and only emits the matching `ENV`/`mkdir`/`PATH` lines: a script that mentions

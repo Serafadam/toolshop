@@ -1,6 +1,7 @@
 name = "ping"
 category = "Network"
 summary = "ICMP echo utility"
+check = '''ping -V'''
 
 [install.default]
 pkg = "iputils-ping"

@@ -1,6 +1,7 @@
 name = "pip"
 category = "Python"
 summary = "Python package installer"
+check = '''pip3 --version'''
 
 [install.default]
 pkg = "python3-pip"
