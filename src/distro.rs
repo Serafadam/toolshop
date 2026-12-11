@@ -12,7 +12,7 @@ use crate::engine;
 /// Docker Hub publishes `-ros-base` and `-ros-core` for every ROS release (there is no
 /// `-ros-desktop`); a desktop image built on top of one of these can be added as a local
 /// image and classified as the matching release.
-const PREDEFINED: [(DistroFamily, &str, &str); 14] = [
+const PREDEFINED: [(DistroFamily, &str, &str); 15] = [
     (
         DistroFamily::Ros,
         "jazzy",
@@ -63,6 +63,7 @@ const PREDEFINED: [(DistroFamily, &str, &str); 14] = [
         "22.04",
         "docker.io/library/ubuntu:22.04",
     ),
+    (DistroFamily::Fedora, "45", "docker.io/library/fedora:45"),
     (DistroFamily::Fedora, "44", "docker.io/library/fedora:44"),
     (DistroFamily::Fedora, "43", "docker.io/library/fedora:43"),
     (DistroFamily::Fedora, "42", "docker.io/library/fedora:42"),
@@ -567,7 +568,7 @@ mod tests {
     #[test]
     fn predefined_distros_cover_every_family() {
         let distros = Distro::predefined();
-        assert_eq!(distros.len(), 14);
+        assert_eq!(distros.len(), 15);
         // No two predefined entries may share a label, or the list gets ambiguous.
         let mut labels: Vec<String> = distros.iter().map(|distro| distro.label()).collect();
         labels.sort();
@@ -597,6 +598,7 @@ mod tests {
         assert_eq!(core.label(), "jazzy (core)");
         // Fedora ships several releases; the newest ones are offered.
         assert!(distros.iter().any(|distro| distro.name == "44"));
+        assert!(distros.iter().any(|distro| distro.name == "45"));
     }
 
     #[test]

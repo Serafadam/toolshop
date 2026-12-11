@@ -119,7 +119,7 @@ ENV CUDA_VISIBLE_DEVICES=0
 
 Everything that describes *what you picked* — the distro, the selected packages, the versions
 chosen with `v`, the install commands you replaced, the build options and the folded
-categories — is written to
+categories and distro families — is written to
 
 ```
 $XDG_CONFIG_HOME/toolshop/state.toml      # ~/.config/toolshop/state.toml
@@ -327,8 +327,8 @@ message instead of downloading the wrong thing.
 | `t`            | cycle the Catppuccin flavour (Latte → Frappé → Macchiato → Mocha) |
 | `←`/`→`, `h`/`l` | move focus between panes, following the layout (options → distro list → packages → Containerfile and back) |
 | `↑`/`↓`, `k`/`j` | move the cursor inside the focused pane (scrolls the log when focused) |
-| `Enter`        | select the distro / toggle the package under the cursor / fold-unfold a package category |
-| `z`            | fold every package category at once — press again to unfold them all |
+| `Enter`        | select the distro / toggle the package under the cursor / fold-unfold the distro family or package category heading |
+| `z`            | fold every group of the focused pane at once (distro families or package categories) — press again to unfold them all |
 | `Ctrl+A`       | select every package the distro offers (press again to clear) |
 | `i`            | open the package info window (`Esc` closes it, then quits) |
 | `m` / `e` / `r` (info open) | switch install method / edit the install command / reset both the override and the chosen version |
@@ -396,6 +396,11 @@ offers. `↑`/`↓` walk headings too, so a folded category can always be reopen
 folds *every* category at once (pressing it again unfolds them all) — handy once a catalog
 grows past a screenful. The fold state is kept per category name, so it survives switching
 distro or rescanning images.
+
+The distro pane folds the same way, by family (`ROS`, `Ubuntu`, `Debian`, `Fedora`, `Other`):
+`Enter` or a click on `▾ Fedora (5)` hides its distros, `z` with the distro pane focused folds
+every family. Folding never changes the selected distro: a folded family that holds it says so,
+`▸ ROS (8) · jazzy`, so you can tuck away everything but the family you build on.
 
 The package pane is grouped by category (`Core`, `Shell`, `Files`, `Network`, `Git`,
 `Editors`, `C/C++`, `Rust`, `Python`, `Go`, `Graphics`, `Simulation`). `i` opens a
@@ -499,7 +504,7 @@ Distros are grouped by family, and the family decides how packages are installed
 | `ROS`    | `jazzy`, `kilted`, `lyrical` — `base` and `core`; `rolling`, `humble` | `apt-get update && apt-get install` |
 | `Ubuntu` | `24.04`, `22.04`                            | `apt-get update && apt-get install` |
 | `Debian` | —                                           | `apt-get update && apt-get install` |
-| `Fedora` | `44`, `43`, `42`, `41`                      | `dnf install`                       |
+| `Fedora` | `45`, `44`, `43`, `42`, `41`                | `dnf install`                       |
 
 The ROS variants come straight from Docker Hub, which publishes `-ros-base` and `-ros-core`
 for every release — there is **no** `-ros-desktop` image upstream (that is a metapackage you

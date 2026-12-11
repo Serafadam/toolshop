@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       distro:
-        description: "Only this distro (name or image); empty tests jazzy, 24.04 and 44"
+        description: "Only this distro (name or image); empty tests jazzy, 24.04 and 45"
         default: ""
       each_package:
         description: "Also build one image per package"
@@ -31,7 +31,7 @@ env:
   CARGO_TERM_COLOR: always
   TOOLSHOP_TEST_ENGINE: podman
   # A JSON list for the distro matrices: the workflow_dispatch choice, or the default set.
-  DISTROS: ${{ inputs.distro && format('["{0}"]', inputs.distro) || '["jazzy", "24.04", "44"]' }}
+  DISTROS: ${{ inputs.distro && format('["{0}"]', inputs.distro) || '["jazzy", "24.04", "45"]' }}
 
 jobs:
   distros:

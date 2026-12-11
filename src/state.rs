@@ -38,6 +38,9 @@ pub struct SavedState {
     /// Folded package categories.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub collapsed_categories: BTreeSet<String>,
+    /// Folded distro families (`ROS`, `Ubuntu`, …), by their heading label.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub collapsed_families: BTreeSet<String>,
 }
 
 const fn state_version() -> u32 {
@@ -59,6 +62,7 @@ impl Default for SavedState {
             options: BuildOptions::default(),
             show_local_images: true,
             collapsed_categories: BTreeSet::new(),
+            collapsed_families: BTreeSet::new(),
         }
     }
 }

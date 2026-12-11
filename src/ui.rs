@@ -516,7 +516,7 @@ fn footer_hints(app: &App) -> &'static str {
         }
         View::Builder => match app.focus {
             Focus::Distro => {
-                "↑↓ distro · Enter select · f classify · a add image · d remove · R rescan · Tab view · q quit"
+                "↑↓ distro · Enter select/fold · z fold all · f classify · a add image · d remove · R rescan · Tab view · q quit"
             }
             Focus::Options => {
                 "↑↓ option · Enter toggle/reset · / filter · Backspace build · L logs · q quit"
@@ -704,7 +704,7 @@ fn render_builder(app: &mut App, area: Rect, frame: &mut Frame) {
                 }
                 DistroRow::Distro { .. } => Style::new(),
             };
-            (Cow::Borrowed(row.label()), style)
+            (row.display_label(), style)
         }),
         &mut app.distro_list_state,
         app.focus == Focus::Distro,
@@ -1262,6 +1262,25 @@ mod tests {
         let mut app = app();
         let screen = screen(&mut app, 150, 26);
         assert!(screen.contains("reset last configuration"), "{screen}");
+    }
+
+    #[test]
+    fn distro_families_render_with_fold_markers_and_counts() {
+        let mut app = app();
+        let expanded = screen(&mut app, 160, 40);
+        assert!(expanded.contains("▾ Fedora (5)"), "{expanded}");
+        assert!(expanded.contains("┃  41 "), "{expanded}");
+
+        // Folding a family hides its distros and flips the marker; the others stay open.
+        app.toggle_family("Fedora");
+        let folded = screen(&mut app, 160, 40);
+        assert!(folded.contains("▸ Fedora (5)"), "{folded}");
+        assert!(!folded.contains("┃  41 "), "Fedora 41 is hidden: {folded}");
+        assert!(folded.contains("24.04"), "{folded}");
+
+        app.toggle_family("Fedora");
+        let reopened = screen(&mut app, 160, 40);
+        assert!(reopened.contains("▾ Fedora (5)"), "{reopened}");
     }
 
     #[test]

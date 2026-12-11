@@ -1,4 +1,4 @@
-use crate::app::{App, View};
+use crate::app::{App, Focus, View};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// Lines one PgUp/PgDn moves the info popup.
@@ -82,7 +82,11 @@ pub fn update(app: &mut App, key_event: KeyEvent) {
         // Narrow the package list to what you type (`/`), like a pager's search.
         KeyCode::Char('/') if builder => app.open_filter_prompt(),
 
-        // Fold or unfold every package category at once.
+        // Fold or unfold every distro family / package category at once, whichever pane has
+        // the focus.
+        KeyCode::Char('z') | KeyCode::Char('Z') if builder && app.focus == Focus::Distro => {
+            app.toggle_all_families()
+        }
         KeyCode::Char('z') | KeyCode::Char('Z') if builder => app.toggle_all_categories(),
 
         // Select / clear every package available on the current distro.
@@ -161,15 +165,25 @@ mod tests {
         let mut harness = harness();
         let app = &mut harness.app;
 
-        // `z` only makes sense in the builder, where the package list lives.
+        // `z` folds the groups of the focused pane: package categories …
+        app.focus = Focus::Apps;
         press(app, KeyCode::Char('z'));
         assert_eq!(app.collapsed_categories.len(), 1, "htop is in Shell");
+        assert!(app.collapsed_families.is_empty());
 
         press(app, KeyCode::Char('Z'));
         assert!(app.collapsed_categories.is_empty(), "Z unfolds again");
 
+        // … or distro families.
+        app.focus = Focus::Distro;
+        press(app, KeyCode::Char('z'));
+        assert!(!app.collapsed_families.is_empty());
+        assert!(app.collapsed_categories.is_empty());
+        press(app, KeyCode::Char('z'));
+        assert!(app.collapsed_families.is_empty());
+
         // The local images toggle is an options row: Enter on it flips the state.
-        app.focus = crate::app::Focus::Options;
+        app.focus = Focus::Options;
         app.options_cursor = App::LOCAL_IMAGES_ROW;
         press(app, KeyCode::Enter);
         assert!(!app.show_local_images);

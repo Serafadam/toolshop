@@ -145,7 +145,7 @@ Categories are shown as headings in the package list and sorted in this order:
 Anything else is grouped under its own heading after those, alphabetically.
 
 Distro keys match the distro name shown in the UI: the predefined distros
-(`jazzy`, `kilted`, `lyrical`, `24.04`, `22.04`, `41`) or the name derived from a local
+(`jazzy`, `kilted`, `lyrical`, `24.04`, `22.04`, `45`, …) or the name derived from a local
 image reference (for `localhost/ros:jazzy-dev` that is `jazzy`). Keys containing dots
 need quoting in TOML (`[install."24.04"]`).
 

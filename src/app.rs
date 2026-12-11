@@ -88,8 +88,21 @@ impl Focus {
 /// A row in the distro pane: either a family heading or a distro.
 #[derive(Debug, Clone)]
 pub enum DistroRow {
-    Header { label: String, accent: usize },
-    Distro { index: usize, label: String },
+    Header {
+        label: String,
+        accent: usize,
+        /// Distros of this family in the list.
+        count: usize,
+        /// Whether the family is folded shut (its distros are hidden).
+        collapsed: bool,
+        /// Label of the selected distro when it is one of this family's: a folded family
+        /// still says which of its distros the build uses.
+        holds_selection: Option<String>,
+    },
+    Distro {
+        index: usize,
+        label: String,
+    },
 }
 
 impl DistroRow {
@@ -101,6 +114,27 @@ impl DistroRow {
 
     pub fn is_header(&self) -> bool {
         matches!(self, DistroRow::Header { .. })
+    }
+
+    /// Text shown in the distro list: headings carry a fold marker and their count, the same
+    /// way package categories do, plus the selected distro while folded.
+    pub fn display_label(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            DistroRow::Header {
+                label,
+                count,
+                collapsed,
+                holds_selection,
+                ..
+            } => {
+                let marker = if *collapsed { "▸" } else { "▾" };
+                std::borrow::Cow::Owned(match (collapsed, holds_selection) {
+                    (true, Some(selected)) => format!("{marker} {label} ({count}) · {selected}"),
+                    _ => format!("{marker} {label} ({count})"),
+                })
+            }
+            DistroRow::Distro { label, .. } => std::borrow::Cow::Borrowed(label),
+        }
     }
 
     fn distro_index(&self) -> Option<usize> {
@@ -819,6 +853,8 @@ pub struct App {
     pub versions: BTreeMap<String, String>,
     /// Categories the user folded shut. Empty means everything is expanded (the default).
     pub collapsed_categories: BTreeSet<String>,
+    /// Distro families the user folded shut, by heading label. Empty means all expanded.
+    pub collapsed_families: BTreeSet<String>,
     /// Whether locally discovered images are listed under the distro families.
     pub show_local_images: bool,
     /// Package filter typed with `/` (empty means "show everything").
@@ -949,7 +985,7 @@ impl App {
             package_rows: vec![],
             selected_distro: None,
             selected_packages: BTreeSet::new(),
-            distro_list_state: ListState::default().with_selected(Some(0)),
+            distro_list_state: ListState::default(),
             apps_list_state: ListState::default().with_selected(None),
             focus: Focus::Distro,
             should_quit: false,
@@ -964,6 +1000,7 @@ impl App {
             overrides: BTreeMap::new(),
             versions: BTreeMap::new(),
             collapsed_categories: BTreeSet::new(),
+            collapsed_families: BTreeSet::new(),
             show_local_images: true,
             filter: String::new(),
             filter_before_prompt: None,
@@ -1023,6 +1060,7 @@ impl App {
             options: self.options.clone(),
             show_local_images: self.show_local_images,
             collapsed_categories: self.collapsed_categories.clone(),
+            collapsed_families: self.collapsed_families.clone(),
             ..SavedState::default()
         }
     }
@@ -1065,6 +1103,7 @@ impl App {
         self.show_local_images = saved.show_local_images;
         self.options = saved.options.clone();
         self.collapsed_categories = saved.collapsed_categories.clone();
+        self.collapsed_families = saved.collapsed_families.clone();
         self.versions = saved
             .versions
             .iter()
@@ -1128,6 +1167,7 @@ impl App {
         self.options = BuildOptions::default();
         self.show_local_images = true;
         self.collapsed_categories.clear();
+        self.collapsed_families.clear();
         self.filter.clear();
         self.selected_distro = None;
         self.builder.set_distro_option(None);
@@ -1572,6 +1612,15 @@ impl App {
 
     /// Regroup distros by family, keeping one heading row per non-empty family.
     fn rebuild_distro_rows(&mut self) {
+        // What the cursor is on, so it can follow that row rather than its position.
+        let previous = self
+            .distro_list_state
+            .selected()
+            .and_then(|index| self.distro_rows.get(index))
+            .map(|row| match row {
+                DistroRow::Header { label, .. } => Err(label.clone()),
+                DistroRow::Distro { index, .. } => Ok(*index),
+            });
         let mut rows = Vec::new();
         for family in DistroFamily::ALL {
             let mut indices: Vec<usize> = self
@@ -1598,10 +1647,23 @@ impl App {
                 .iter()
                 .position(|known| *known == family)
                 .unwrap_or(0);
+            let label = family.label().to_string();
+            let collapsed = self.family_is_collapsed(&label);
+            let holds_selection = self
+                .selected_distro
+                .filter(|selected| indices.contains(selected))
+                .and_then(|selected| self.distros.get(selected))
+                .map(Distro::label);
             rows.push(DistroRow::Header {
-                label: family.label().to_string(),
+                label,
                 accent,
+                count: indices.len(),
+                collapsed,
+                holds_selection,
             });
+            if collapsed {
+                continue;
+            }
             rows.extend(indices.into_iter().map(|index| DistroRow::Distro {
                 index,
                 label: self.distros[index].label(),
@@ -1609,47 +1671,138 @@ impl App {
         }
         self.distro_rows = rows;
 
-        // Park the cursor on a distro, never on a heading.
+        // Keep the cursor on the row it was on (headings included, so a folded family can be
+        // reopened). When that row is gone (a hidden local image, a distro inside a family that
+        // was just folded, a fresh list) it moves to the first distro, never to a heading.
         if self.distro_rows.is_empty() {
             self.distro_list_state.select(None);
         } else {
-            let current = self.distro_list_state.selected().unwrap_or(0);
-            let index = if self
-                .distro_rows
-                .get(current)
-                .is_some_and(|row| !row.is_header())
-            {
-                current
-            } else {
-                self.first_distro_row().unwrap_or(0)
-            };
+            let same_row = previous.and_then(|previous| {
+                self.distro_rows
+                    .iter()
+                    .position(|row| match (row, &previous) {
+                        (DistroRow::Header { label, .. }, Err(family)) => label == family,
+                        (DistroRow::Distro { index, .. }, Ok(distro)) => index == distro,
+                        _ => false,
+                    })
+            });
+            let index = same_row.or_else(|| self.first_distro_row()).unwrap_or(0);
             self.distro_list_state.select(Some(index));
         }
+    }
+
+    fn family_is_collapsed(&self, family: &str) -> bool {
+        self.collapsed_families
+            .iter()
+            .any(|folded| folded.eq_ignore_ascii_case(family))
+    }
+
+    /// Family of the heading under the distro cursor, if the cursor is on one.
+    pub fn distro_header_under_cursor(&self) -> Option<String> {
+        let row = self
+            .distro_list_state
+            .selected()
+            .and_then(|index| self.distro_rows.get(index))?;
+        match row {
+            DistroRow::Header { label, .. } => Some(label.clone()),
+            DistroRow::Distro { .. } => None,
+        }
+    }
+
+    /// Fold or unfold a distro family. The selected distro stays selected while hidden.
+    pub fn toggle_family(&mut self, family: &str) {
+        let folded = self
+            .collapsed_families
+            .iter()
+            .find(|known| known.eq_ignore_ascii_case(family))
+            .cloned();
+        match folded {
+            Some(known) => {
+                self.collapsed_families.remove(&known);
+                self.append_log(format!("{family} distros: expanded"));
+            }
+            None => {
+                self.collapsed_families.insert(family.to_string());
+                self.append_log(format!("{family} distros: collapsed"));
+            }
+        }
+        self.rebuild_distro_rows();
+        self.park_cursor_on_family(family);
+        self.persist_state();
+    }
+
+    /// Fold every distro family, or unfold them all when anything is folded (`z`).
+    pub fn toggle_all_families(&mut self) {
+        let families: Vec<String> = self
+            .distro_rows
+            .iter()
+            .filter_map(|row| match row {
+                DistroRow::Header { label, .. } => Some(label.clone()),
+                DistroRow::Distro { .. } => None,
+            })
+            .collect();
+        if families.is_empty() {
+            return;
+        }
+
+        // The family the cursor is in, so it can stay on that heading.
+        let cursor_family = self.distro_list_state.selected().and_then(|cursor| {
+            self.distro_rows[..=cursor.min(self.distro_rows.len() - 1)]
+                .iter()
+                .rev()
+                .find_map(|row| match row {
+                    DistroRow::Header { label, .. } => Some(label.clone()),
+                    DistroRow::Distro { .. } => None,
+                })
+        });
+
+        if self.collapsed_families.is_empty() {
+            self.collapsed_families = families.iter().cloned().collect();
+            self.append_log(format!("collapsed {} distro families", families.len()));
+        } else {
+            let folded = self.collapsed_families.len();
+            self.collapsed_families.clear();
+            self.append_log(format!("expanded {folded} distro families"));
+        }
+
+        self.rebuild_distro_rows();
+        match cursor_family {
+            Some(family) => self.park_cursor_on_family(&family),
+            None => self.distro_list_state.select(Some(0)),
+        }
+        self.persist_state();
+    }
+
+    /// Put the distro cursor on the heading of `family`.
+    fn park_cursor_on_family(&mut self, family: &str) {
+        let index = self.distro_rows.iter().position(|row| match row {
+            DistroRow::Header { label, .. } => label.eq_ignore_ascii_case(family),
+            DistroRow::Distro { .. } => false,
+        });
+        self.distro_list_state.select(index.or(Some(0)));
     }
 
     fn first_distro_row(&self) -> Option<usize> {
         self.distro_rows.iter().position(|row| !row.is_header())
     }
 
-    /// Move the distro cursor, skipping family headings.
+    /// Move the distro cursor one row. Family headings are rows too, so a folded family can
+    /// be reached and reopened, as in the package pane.
     fn step_distro_cursor(&mut self, forward: bool) {
         let Some(current) = self.distro_list_state.selected() else {
             self.distro_list_state.select(self.first_distro_row());
             return;
         };
-
-        let next = if forward {
-            (current + 1..self.distro_rows.len())
-                .find(|index| !self.distro_rows[*index].is_header())
-        } else {
-            (0..current)
-                .rev()
-                .find(|index| !self.distro_rows[*index].is_header())
-        };
-
-        if let Some(index) = next {
-            self.distro_list_state.select(Some(index));
+        if self.distro_rows.is_empty() {
+            self.distro_list_state.select(None);
+            return;
         }
+        let next = if forward {
+            (current + 1).min(self.distro_rows.len() - 1)
+        } else {
+            current.saturating_sub(1)
+        };
+        self.distro_list_state.select(Some(next));
     }
 
     fn rebuild_package_views(&mut self) {
@@ -2805,7 +2958,10 @@ impl App {
             return;
         }
         match self.focus {
-            Focus::Distro => self.select_distro_under_cursor(),
+            Focus::Distro => match self.distro_header_under_cursor() {
+                Some(family) => self.toggle_family(&family),
+                None => self.select_distro_under_cursor(),
+            },
             Focus::Options => self.toggle_option_row(self.options_cursor),
             Focus::Apps => match self.package_header_under_cursor() {
                 Some(category) => self.toggle_category(&category),
@@ -2986,6 +3142,11 @@ impl App {
                         row,
                     );
                     if let Some(index) = index {
+                        if let DistroRow::Header { label, .. } = self.distro_rows[index].clone() {
+                            self.distro_list_state.select(Some(index));
+                            self.toggle_family(&label);
+                            return;
+                        }
                         if self.distro_list_state.selected() == Some(index) {
                             self.select_distro_under_cursor();
                         } else {
@@ -4523,6 +4684,7 @@ mod tests {
                 "24.04",
                 "22.04",
                 "Fedora",
+                "45",
                 "44",
                 "43",
                 "42",
@@ -4533,36 +4695,126 @@ mod tests {
     }
 
     #[test]
-    fn navigation_skips_family_headings() {
+    fn distro_navigation_walks_family_headings_so_they_can_be_folded() {
         let mut app = app(catalog_with(&[("htop", &[])]));
         app.focus = Focus::Distro;
-
-        let expected: Vec<String> = app
+        let labels: Vec<String> = app
             .distro_rows
             .iter()
-            .filter(|row| !row.is_header())
             .map(|row| row.label().to_string())
-            .skip(1)
             .collect();
-        for label in &expected {
+        let start = app.distro_list_state.selected().unwrap();
+        assert_eq!(
+            labels[start], "jazzy",
+            "a fresh list starts on the first distro"
+        );
+
+        // Down walks every row, headings included, and stops at the end.
+        for label in &labels[start + 1..] {
             app.move_down();
             let row = &app.distro_rows[app.distro_list_state.selected().unwrap()];
-            assert_eq!(&row.label(), label);
-            assert!(!row.is_header());
+            assert_eq!(row.label(), label);
         }
-
         app.move_down();
-        let row = &app.distro_rows[app.distro_list_state.selected().unwrap()];
-        assert_eq!(row.label(), "41", "stops at the last distro");
+        assert_eq!(app.distro_list_state.selected(), Some(labels.len() - 1));
 
-        for label in expected.iter().rev().skip(1) {
+        // Up walks back to the first heading.
+        for label in labels.iter().rev().skip(1) {
             app.move_up();
             let row = &app.distro_rows[app.distro_list_state.selected().unwrap()];
-            assert_eq!(&row.label(), label);
+            assert_eq!(row.label(), label);
         }
+        assert_eq!(app.distro_list_state.selected(), Some(0));
     }
 
-    // --- info popup and overrides ------------------------------------------
+    #[test]
+    fn enter_on_a_family_heading_folds_it_and_keeps_the_selection() {
+        let mut app = app(catalog_with(&[("htop", &[])]));
+        app.focus = Focus::Distro;
+        select_distro(&mut app, "jazzy");
+        let selected = app.selected_distro;
+
+        // Enter on the ROS heading folds it: its distros leave the list, the cursor stays on
+        // the heading, and the heading still names the distro the build uses.
+        app.distro_list_state.select(Some(0));
+        app.toggle_option();
+        assert!(app.collapsed_families.contains("ROS"));
+        assert_eq!(app.distro_header_under_cursor().as_deref(), Some("ROS"));
+        assert!(!app.distro_rows.iter().any(|row| row.label() == "kilted"));
+        let DistroRow::Header {
+            count,
+            collapsed,
+            holds_selection,
+            ..
+        } = &app.distro_rows[0]
+        else {
+            panic!("first row is the ROS heading");
+        };
+        assert!(*collapsed);
+        assert!(*count > 1);
+        assert_eq!(holds_selection.as_deref(), Some("jazzy"));
+        assert!(app.distro_rows[0].display_label().starts_with("▸ ROS ("));
+        assert!(app.distro_rows[0].display_label().ends_with("· jazzy"));
+        assert_eq!(
+            app.selected_distro, selected,
+            "folding does not change the distro"
+        );
+
+        // Other families stay open, and the fold is part of the saved configuration.
+        assert!(app.distro_rows.iter().any(|row| row.label() == "24.04"));
+        assert!(app.saved_state().collapsed_families.contains("ROS"));
+
+        // Enter again unfolds.
+        app.toggle_option();
+        assert!(app.collapsed_families.is_empty());
+        assert!(app.distro_rows.iter().any(|row| row.label() == "kilted"));
+        assert_eq!(app.distro_rows[0].display_label(), {
+            let count = app
+                .distro_rows
+                .iter()
+                .skip(1)
+                .take_while(|row| !row.is_header())
+                .count();
+            format!("▾ ROS ({count})")
+        });
+    }
+
+    #[test]
+    fn z_in_the_distro_pane_folds_every_family() {
+        let mut app = app(catalog_with(&[("htop", &[])]));
+        app.focus = Focus::Distro;
+        let families = app.distro_rows.iter().filter(|row| row.is_header()).count();
+
+        app.toggle_all_families();
+        assert_eq!(app.collapsed_families.len(), families);
+        assert!(app.distro_rows.iter().all(DistroRow::is_header));
+        assert_eq!(app.distro_header_under_cursor().as_deref(), Some("ROS"));
+        assert!(
+            app.collapsed_categories.is_empty(),
+            "packages are untouched"
+        );
+
+        app.toggle_all_families();
+        assert!(app.collapsed_families.is_empty());
+        assert!(app.distro_rows.iter().any(|row| row.label() == "jazzy"));
+    }
+
+    #[test]
+    fn folded_families_are_restored_from_the_saved_state() {
+        let mut app = app(catalog_with(&[("htop", &[])]));
+        let saved = SavedState {
+            collapsed_families: BTreeSet::from(["Fedora".to_string()]),
+            ..SavedState::default()
+        };
+        app.restore_state(&saved);
+        app.rebuild_views();
+        assert!(!app.distro_rows.iter().any(|row| row.label() == "41"));
+        assert!(
+            app.distro_rows
+                .iter()
+                .any(|row| row.display_label().starts_with("▸ Fedora ("))
+        );
+    }
 
     #[test]
     fn info_popup_describes_the_package_under_the_cursor() {
