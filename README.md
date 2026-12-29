@@ -450,9 +450,6 @@ The Toolboxes tab compares each manifest against what the engine currently repor
 manifest (use `podman rmi` to remove the image itself) — if the image still has toolbox
 containers it stays in the list as an external entry.
 
-Containers are created with the host GPU when a CDI spec exists (see
-[GPU access](#gpu-access)); the log line says `with GPU access`, or explains how to enable it
-when the host has an NVIDIA device but no spec yet.
 
 The tab also runs `toolbox list --containers` (when `toolbox` is installed) and shows
 which toolbox containers were created from each image, so the
@@ -481,18 +478,8 @@ about what disappears:
 ```
 
 `y`/`Enter` runs `toolbox rm --force` for each name, `n`/`Esc` (or `Ctrl+C`) cancels and logs
-that it did. Nothing is deleted before the answer, and cancelling leaves both the image and
-its manifest untouched.
+that it did.
 
-Every removal is reported in the log as it happens, followed by a summary
-(`removed 1 of 2 toolbox container(s), 1 failed`), and the list is rescanned automatically
-when the action finishes. If anything failed the log is brought to the front instead of the
-failure disappearing into a tab you are not looking at — the most common reason for
-`toolbox rm` failing is that it needs privileges the process does not have, and its own
-message ("… permission denied", "a terminal is required") says so.
-
-`x` on a selected image shows its containers in the details pane first, so the confirmation
-has something to name:
 
 ```
 Image:      localhost/toolshop:jazzy-799fcc
