@@ -887,6 +887,10 @@ pub struct App {
     pub toolbox_scroll: u16,
     /// Lines scrolled down in the Containerfile pane.
     pub container_scroll: u16,
+    /// Set when the package cursor moves: the next frame scrolls the Containerfile pane so
+    /// the lines installing the package under the cursor sit in the middle. Rendering does
+    /// it, because only the renderer knows how the lines wrap at the pane's width.
+    pub container_follow: bool,
     /// Progress of the current (or last) build.
     pub build: BuildProgress,
     /// Rects recorded by the last render, used to route mouse events.
@@ -1018,6 +1022,7 @@ impl App {
             toolbox_state: ListState::default(),
             toolbox_scroll: 0,
             container_scroll: 0,
+            container_follow: false,
             build: BuildProgress::default(),
             hit: HitAreas::default(),
             cache_dir: manifest::cache_dir(),
@@ -2138,6 +2143,8 @@ impl App {
         }
 
         self.rebuild_container_file();
+        // Regenerating starts the file at the top; bring the package's lines back into view.
+        self.container_follow = true;
         self.persist_state();
     }
 
@@ -2930,6 +2937,7 @@ impl App {
 
     /// Move the package cursor, skipping category headings.
     fn step_package_cursor(&mut self, forward: bool) {
+        self.container_follow = true;
         let Some(current) = self.apps_list_state.selected() else {
             let first = self
                 .package_rows
@@ -3173,6 +3181,7 @@ impl App {
                         } else {
                             self.apps_list_state.select(Some(index));
                         }
+                        self.container_follow = true;
                     }
                 } else if contains(self.hit.options, column, row) {
                     self.focus = Focus::Options;

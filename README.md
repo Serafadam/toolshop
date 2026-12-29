@@ -7,14 +7,6 @@ built from a private, empty temporary directory, so the directory you start tool
 never uploaded as build context or written to. Every build records a manifest, so the **Toolboxes**
 tab can show what you built, what is inside it, and whether the image is still there.
 
-```
-┌Distro────────┐┌Packages (3/18)─┐┌Containerfile — docker.io/library/ros:jazzy-ros-base┐┌Logs─────────┐
-│> jazzy       ││> clangd (clan… ││FROM docker.io/library/ros:jazzy-ros-base         ││Building from… │
-│  kilted      ││  clang-tidy (… ││ENV DEBIAN_FRONTEND=noninteractive                ││STEP 1/3: …    │
-│  lyrical     ││  cmake         ││RUN apt-get update && apt-get install -y --no-…   ││               │
-└──────────────┘└────────────────┘└──────────────────────────────────────────────────┘└───────────────┘
-```
-
 ## Running
 
 ```sh
@@ -31,7 +23,6 @@ toolshop --print -d jazzy -p htop,cppcheck,fzf --user ci > Containerfile
 toolshop --print -d ros:kilted-ros-base -a            # every package, by image name
 toolshop --list-packages | grep -i clang
 toolshop --list-distros                               # predefined + local images
-toolshop --theme macchiato                            # or latte / frappe / mocha
 ```
 
 | option | meaning |
@@ -142,143 +133,6 @@ not saved.
 puts everything back to defaults: no distro, no packages, no versions, no overrides, the
 default build options. `--no-config` disables reading and writing it for one run.
 
-### Filtering packages
-
-`/` opens a search box; the list narrows as you type, matching package names, their categories
-and their summaries (case-insensitive), and the pane title shows what is shown and why:
-
-```
-╭ Packages (2/73 · "rust") — Esc clears ─╮
-```
-
-Categories whose packages all filter out disappear with their heading, so a search never
-leaves empty groups behind; folding, the cursor, `Enter` and `Ctrl+A` all act on what is
-visible. `Esc` inside the box throws the search away (the list comes back whole), `Enter`
-keeps it, and `Esc` in the builder clears an active filter before it quits.
-
-### Simulators
-
-`gazebo` (gz-sim, formerly Ignition), `isaac-sim`, `mujoco` and `genesis` live in the
-**Simulation** category. `vulkan-tools`, `nvidia-vulkan-icd`, `sdl3`, `raylib`, `sfml`,
-`sokol` and `zenity` live in **Graphics**: the first two make a containerised GPU usable for
-Vulkan, the next four are the 2D/3D libraries such tools are written with, and `zenity` is
-what Isaac Sim shows its dialogs with. Recipes come from upstream and are pinned:
-
-| package | source | notes |
-| --- | --- | --- |
-| `ignition-gazebo` | `ros-<distro>-ros-gz`, else OSRF's repository | ROS, Ubuntu and "other" apt images |
-| `mujoco` | release tarball + PyPI | checksum verified, `simulate` viewer on `PATH` |
-| `isaac-sim` | `isaacsim[all]==6.2.0.0` from PyPI, then CUDA PyTorch | ~13 GB installed, own Python 3.12 venv, x86_64/aarch64, needs a GPU. Sets `OMNI_KIT_ACCEPT_EULA=YES` — Isaac Sim refuses to run until the Omniverse EULA is accepted |
-| `isaac-sim-cache` | the three `isaacsim-extscache-*` wheels | optional 7.4 GB extension cache so the image runs offline instead of downloading it on first launch; requires `isaac-sim` |
-| `genesis` | `genesis-world` + PyTorch from PyPI | pure-Python wheel, installs into the system interpreter (`--break-system-packages`, see PEP 668). PyTorch is not a declared dependency but `import genesis` needs it (CUDA build on x86_64, several GB); the GL/EGL, glib and X11 runtime libraries its dependencies load are installed too. Verified by importing the module |
-| `sdl3` | release tarball (checksum-pinned), `SDL3-devel` on Fedora 43/44 | apt images have no SDL3 package (24.04/22.04 ship SDL2), so it is built and installed to `/usr/local` with the X11/Wayland headers it needs; verified with `pkg-config --modversion sdl3` |
-| `raylib` | prebuilt tarball for `amd64`/`arm64` | unpacked into `/usr/local` (headers + static/shared libs, checksums pinned per architecture); X11/GL development packages installed through apt or dnf |
-| `sfml` | prebuilt `linux-gcc-64-bit` tarball | SFML **3.1.0** — the distro packages are still 2.6 — unpacked into `/usr/local` with its pkg-config files; x86_64 only, aarch64 is told to build from source |
-| `sokol` | pinned commit of the header collection | header-only by design: `sokol_*.h` (plus `util/`) go into `/usr/local/include/sokol`, with X11/GL/ALSA development packages for `sokol_app`/`sokol_audio` |
-
-Isaac Sim follows NVIDIA's own pip procedure (the `install_python.py` that ships inside the
-`isaacsim` wheel) together with the IsaacLab *pip installation* guide, in five steps:
-
-1. a Python **3.12** venv (6.x refuses any other interpreter version);
-2. `uv pip install "isaacsim[all]==6.2.0.0"` with NVIDIA's index as an extra index, both
-   indexes searched and pre-releases allowed (its OpenCV fork and `tinyobjloader` rc are not
-   on PyPI);
-3. **CUDA PyTorch from PyTorch's index**, replacing what step 2 installed:
-   `--index-url https://download.pytorch.org/whl/cu128 --reinstall-package torch …`.
-   This is the step that used to be missing: PyPI's `torch` is compiled against one fixed
-   CUDA version (13.0 for 2.11), which only runs on the newest drivers, while the cu128 build
-   runs from driver 525 up;
-4. `uv pip check` — an inconsistent environment fails the build instead of your first launch;
-5. `isaacsim --help`, which loads Kit's argument parser and so proves the console script, the
-   interpreter and the Kit binaries: it needs **no GPU, no Vulkan and no EULA prompt**
-   (importing `isaacsim` instead would boot the simulator). Kit refuses to run as root and
-   dies with a segfault rather than a clean error — and a container build *is* root — so the
-   check runs with `OMNI_KIT_ALLOW_ROOT=1`. That variable is not baked into the image: the
-   toolbox runs as uid 1000, so Kit's advice about root still applies if you use `sudo`.
-
-The install is also given wider HTTP budgets (`UV_HTTP_TIMEOUT=120 UV_HTTP_RETRIES=10
-UV_CONCURRENT_DOWNLOADS=4`): with the defaults a slow or busy link fails after a 30 s stall,
-which is what `Failed to download isaacsim-ros1` looks like. Verified here end to end — the
-recipe installs 181 packages in ~13 GB and ends with
-
-```
-All installed packages are compatible
-isaacsim 6.2.0.0
-torch 2.11.0+cu128 CUDA 12.8
-```
-
-The torch pins match `isaacsim-core`'s own requirements, so bumping the Isaac Sim version
-means bumping `torch`/`torchvision`/`torchaudio` with it. On a driver that only supports
-CUDA 13, or on aarch64, switch the channel with `e` on the package (the recipe is a plain
-shell script): `cu130` instead of `cu128`.
-
-`--print` (and the TUI) resolve a package's `requires`, so picking `isaac-sim` also installs
-`uv`, and scripts are emitted in dependency order — `uv` is installed before the simulators
-that call it. `uv` itself comes from PyPI on apt images: **no Ubuntu release packages it**
-(checked 22.04 → 26.04), so asking apt for it fails with `E: Unable to locate package uv`;
-Fedora does package it, and the recipe tries `dnf` first there and falls back to `pip3`.
-
-### GPU access
-
-Simulators need the host GPU. Toolbox containers get it from the container runtime
-configured on the host, not from flags: toolshop cannot pass any — every `toolbox create`
-release parses its first positional argument as the container name, so
-`toolbox create -- --device …` dies with
-
-```
-Error: invalid argument for 'CONTAINER'
-Container names must match '[a-zA-Z0-9][a-zA-Z0-9_.-]*'
-```
-
-(the name it validates is `--device`). GPU access therefore comes from the host's
-`nvidia-container-toolkit` / runtime hook, which mounts `/dev/nvidia*` and copies the
-driver's user-space libraries into the container on every start. Check it with
-`nvidia-smi` inside the container.
-
-Those copied libraries cover CUDA but not Vulkan: the manifest in `/usr/share/vulkan/icd.d`
-is what tells the loader where the driver is, and it is not copied. That is the whole story
-behind
-
-```
-VkResult: ERROR_INCOMPATIBLE_DRIVER
-vkCreateInstance failed. Vulkan 1.1 is not supported, or your driver requires an update.
-Failed to create any GPU devices, including an attempt with compatibility mode.
-[omni.kit.renderer.plugin] GPU Foundation is not initialized!
-```
-
-— the GPU is right there (CUDA and `nvidia-smi` work), but Vulkan cannot find it. Three
-packages fix the image side, and `vulkan-tools` proves it:
-
-| package | what it adds |
-| --- | --- |
-| `vulkan-tools` | `vulkaninfo` plus `libvulkan1`, the loader itself |
-| `nvidia-vulkan-icd` | `/usr/share/vulkan/icd.d/nvidia_icd.json`, pointing at the driver library the runtime injects |
-| `zenity` | the dialogs Isaac Sim shows (`sh: 1: zenity: not found`) |
-
-```console
-$ vulkaninfo --summary | head -20        # "deviceName = NVIDIA …" means Vulkan sees the GPU
-```
-
-One runtime pitfall needs the container to be **recreated**, not restarted:
-
-* A toolbox created before a driver update keeps the old driver copies: the container here
-  held `libnvidia-glvkspirv.so.595.80` next to `libcuda.so.615.78.08`, and the ICD refused to
-  initialise (`vk_icdNegotiateLoaderICDInterfaceVersion` → `VK_ERROR_INITIALIZATION_FAILED`).
-  Remove the toolbox and create it again.
-
-If the image a toolbox was created from contains `isaac-sim` or `ignition-gazebo` without
-`nvidia-vulkan-icd`, toolshop says so right after `toolbox create` — the driver is there, the
-manifest that points the loader at it is not.
-
-For plain `podman` (outside toolbox) the device has to be named explicitly, which is what
-CDI is for:
-
-```console
-$ sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
-$ podman run --device nvidia.com/gpu=all --env NVIDIA_DRIVER_CAPABILITIES=all \
-      --rm ubuntu24 nvidia-smi
-```
-
 ### Package versions
 
 Packages whose install command can take a version (currently the script-installed ones such
@@ -309,8 +163,10 @@ message instead of downloading the wrong thing.
   `NVM_DIR`, `/opt/toolbox/fzf/bin`) only appear when the package that uses them is added. With the
   cursor on a *selected* package, the lines installing it are highlighted in the
   Containerfile (mauve band) together with the lines of everything it requires (peach),
-  so you can see what a package actually costs. This is display-only: the file written for
-  the build is plain text with no styling.
+  so you can see what a package actually costs. Moving the cursor through the packages (or
+  selecting one) scrolls the Containerfile so that package's install block sits in the middle
+  of the pane; scrolling the pane by hand afterwards stays put until the cursor moves again.
+  This is display-only: the file written for the build is plain text with no styling.
 * **Toolboxes** — toolshop-built images, what they contain, and whether they still exist
   locally.
 * **Logs** — the build log, full window (it no longer shares space with the builder):
@@ -342,30 +198,14 @@ message instead of downloading the wrong thing.
 | `d`            | remove a user-added image (Builder) / forget a manifest (Toolboxes) |
 | `Backspace`    | start a build, or cancel a running one            |
 | `R`            | rescan local images (Builder) / toolboxes (Toolboxes) |
-| `PgUp`/`PgDn`  | scroll the toolbox details                        |
+| `PgUp`/`PgDn`  | scroll the toolbox details / the info window      |
+| `Shift+↑`/`↓`, `J`/`K` (info open) | scroll the info window (and its install script) a line at a time; plain `↑`/`↓` keep moving between packages |
+| `Space`, `Ctrl+D`/`Ctrl+U` (info open) | scroll the info window a page / half a page |
+| `g`/`G`, `Home`/`End` (info open) | jump to the top / bottom of the info window |
 | `c`            | create a toolbox container from the selected image — asks for the container name (Toolboxes) |
 | `x`            | remove that image's toolbox containers — asks first, `y`/`Enter` removes, `n`/`Esc` cancels (Toolboxes) |
 | `d`            | forget the manifest of the selected toolbox (Toolboxes) |
 | `q`, `Esc`, `Ctrl+C` | quit                                        |
-
-### Mouse
-
-* click a tab in the top bar to switch view;
-* click a list row to focus that pane and move the cursor there; clicking the row the
-  cursor is already on activates it (select the distro, toggle the package). Category and
-  family headings are not clickable;
-* the wheel scrolls whatever is under the pointer: list cursors in the Builder, the
-  Containerfile pane (its title then reads `… · line 7`), the toolbox list or its details,
-  and the log in the Logs tab;
-* clicking outside the info popup closes it; while a prompt is open the mouse is ignored.
-
-The renderer records the pane/tab rects in `App::hit` each frame, so hit testing always
-matches what is on screen (including list scroll offsets).
-
-Packages whose requirements are pulled in are selected automatically, and dropped
-again when nothing else needs them. `Ctrl+A` selects every package available on the
-selected distro (requirements included); pressing it again clears the selection, which
-also drops the install overrides of the removed packages.
 
 ### Install overrides
 
@@ -672,25 +512,6 @@ Packages (3):
 ```
 
 Set `TOOLSHOP_CACHE_DIR` to keep manifests somewhere else.
-
-## Layout
-
-| file                      | purpose                                                    |
-| ------------------------- | ---------------------------------------------------------- |
-| `src/main.rs`             | startup, the single `tokio::select!` event loop             |
-| `src/app.rs`              | application state and state transitions                     |
-| `src/catalog.rs`          | TOML package catalog: loading, validation, per-distro specs |
-| `src/manifest.rs`         | build manifests: schema, cache directory, hashing           |
-| `src/toolbox.rs`          | manifests matched against the engine's current images        |
-| `src/engine.rs`           | podman/docker queries (images, image IDs)                   |
-| `src/distro.rs`           | predefined distros + local image discovery                  |
-| `src/container_builder.rs`| Containerfile generation and the podman/docker build task   |
-| `src/event.rs`            | terminal event reader thread (crossterm → async channel)    |
-| `src/ui.rs`               | rendering                                                   |
-| `src/update.rs`           | key bindings                                                |
-| `src/tui.rs`              | terminal setup/teardown                                     |
-| `src/install_tests.rs`    | image tests: build real images and run each package's `check` |
-
 ## Development
 
 ```sh

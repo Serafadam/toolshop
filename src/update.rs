@@ -55,6 +55,27 @@ pub fn update(app: &mut App, key_event: KeyEvent) {
         KeyCode::Tab => app.next_view(),
         KeyCode::BackTab => app.previous_view(),
 
+        // Info popup scrolling from the keyboard. Plain ↑/↓ keep browsing packages with the
+        // popup open, so the text scrolls with Shift (or J/K), a page at a time with
+        // PgUp/PgDn, Space or Ctrl+D/U, and jumps to either end with Home/End or g/G.
+        KeyCode::Down if info && key_event.modifiers.contains(KeyModifiers::SHIFT) => {
+            app.scroll_info(true, 1)
+        }
+        KeyCode::Up if info && key_event.modifiers.contains(KeyModifiers::SHIFT) => {
+            app.scroll_info(false, 1)
+        }
+        KeyCode::Char('J') if info => app.scroll_info(true, 1),
+        KeyCode::Char('K') if info => app.scroll_info(false, 1),
+        KeyCode::Char(' ') if info => app.scroll_info(true, INFO_PAGE),
+        KeyCode::Char('d') if info && key_event.modifiers == KeyModifiers::CONTROL => {
+            app.scroll_info(true, INFO_PAGE / 2)
+        }
+        KeyCode::Char('u') if info && key_event.modifiers == KeyModifiers::CONTROL => {
+            app.scroll_info(false, INFO_PAGE / 2)
+        }
+        KeyCode::Home | KeyCode::Char('g') if info => app.scroll_info(false, u16::MAX),
+        KeyCode::End | KeyCode::Char('G') if info => app.scroll_info(true, u16::MAX),
+
         KeyCode::Up | KeyCode::Char('k') => app.move_up(),
         KeyCode::Down | KeyCode::Char('j') => app.move_down(),
         KeyCode::Char('L') => app.toggle_logs_view(),
@@ -158,6 +179,45 @@ mod tests {
             distro_rx,
             toolbox_rx,
         }
+    }
+
+    #[test]
+    fn the_info_popup_scrolls_from_the_keyboard() {
+        let mut harness = harness();
+        let app = &mut harness.app;
+        app.info_open = true;
+        app.info_scroll_max = 50;
+
+        press(app, KeyCode::Char('J'));
+        assert_eq!(app.info_scroll, 1);
+        update(app, KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+        assert_eq!(app.info_scroll, 2);
+        update(app, KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        press(app, KeyCode::Char('K'));
+        assert_eq!(app.info_scroll, 0);
+
+        press(app, KeyCode::Char(' '));
+        assert_eq!(app.info_scroll, INFO_PAGE);
+        update(
+            app,
+            KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(app.info_scroll, INFO_PAGE + INFO_PAGE / 2);
+        update(
+            app,
+            KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(app.info_scroll, INFO_PAGE);
+
+        press(app, KeyCode::End);
+        assert_eq!(app.info_scroll, 50, "End goes to the bottom");
+        press(app, KeyCode::Char('g'));
+        assert_eq!(app.info_scroll, 0, "g goes to the top");
+        press(app, KeyCode::Char('G'));
+        assert_eq!(app.info_scroll, 50);
+        press(app, KeyCode::Home);
+        assert_eq!(app.info_scroll, 0);
+        assert!(app.info_open, "none of these close the popup");
     }
 
     #[test]

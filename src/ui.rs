@@ -97,6 +97,66 @@ fn render_containerfile_widget(
     frame.render_widget(paragraph, area);
 }
 
+/// Rows `text` takes in a pane `width` columns wide, wrapped the way the pane wraps it.
+fn wrapped_rows(text: &str, width: u16) -> u16 {
+    if width == 0 {
+        return 1;
+    }
+    let count = Paragraph::new(Line::raw(text))
+        .wrap(Wrap { trim: false })
+        .line_count(width);
+    u16::try_from(count.max(1)).unwrap_or(u16::MAX)
+}
+
+/// Scroll offset that puts the install block of `package` in the middle of a pane showing
+/// `visible` rows, where `rows[i]` is how many rows line `i` wraps to.
+///
+/// A package can own several separate stretches (an `ENV` line, its name in the shared
+/// `apt-get install` layer, its own `RUN` block); the longest one is the install itself, and
+/// on a tie the later one, since the install follows the `ENV` lines. A block taller than
+/// the pane is shown from its first line.
+fn centered_scroll(
+    lines: &[crate::container_builder::ContainerLine],
+    rows: &[u16],
+    package: &str,
+    visible: u16,
+) -> Option<u16> {
+    let owns = |index: usize| lines[index].packages.iter().any(|owner| owner == package);
+    let mut best: Option<(usize, usize)> = None; // (first line, line count)
+    let mut index = 0;
+    while index < lines.len() {
+        if !owns(index) {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < lines.len() && owns(index) {
+            index += 1;
+        }
+        let length = index - start;
+        if best.is_none_or(|(_, longest)| length >= longest) {
+            best = Some((start, length));
+        }
+    }
+    let (start, length) = best?;
+
+    let row_of = |line: usize| {
+        rows[..line]
+            .iter()
+            .map(|rows| u32::from(*rows))
+            .sum::<u32>()
+    };
+    let top = row_of(start);
+    let height = row_of(start + length) - top;
+    let visible = u32::from(visible);
+    let offset = if height >= visible {
+        top
+    } else {
+        (top + height / 2).saturating_sub(visible / 2)
+    };
+    Some(u16::try_from(offset).unwrap_or(u16::MAX))
+}
+
 /// Highlight the lines that install `highlight.primary` (and its dependencies).
 fn container_line_style(
     line: &crate::container_builder::ContainerLine,
@@ -383,7 +443,7 @@ fn render_package_info(app: &App, area: Rect, frame: &mut Frame) -> (Rect, u16) 
     if scroll_max > 0 {
         title_line.push(Span::styled(
             format!(
-                "lines {}-{} of {content_height} · PgUp/PgDn ",
+                "lines {}-{} of {content_height} · Shift+↑↓/J/K PgUp/PgDn g/G ",
                 scroll + 1,
                 (scroll + visible).min(content_height)
             ),
@@ -512,7 +572,7 @@ fn footer_hints(app: &App) -> &'static str {
 
     match app.view {
         View::Builder if app.info_open => {
-            "m method · e edit · v version · r reset · PgUp/PgDn scroll · i/Esc close · q quit"
+            "↑↓ package · Shift+↑↓/J/K scroll · PgUp/PgDn/Space page · g/G top/end · m method · e edit · v version · r reset · i/Esc close"
         }
         View::Builder => match app.focus {
             Focus::Distro => {
@@ -757,13 +817,34 @@ fn render_builder(app: &mut App, area: Rect, frame: &mut Frame) {
         frame,
     );
 
+    // Scrolling counts rows on screen, and long script lines wrap, so measure each line at
+    // the pane's inner width rather than counting lines of the file.
+    let highlight = app.container_highlight();
+    let inner_width = container_area.width.saturating_sub(2);
+    let visible = container_area.height.saturating_sub(2);
+    let rows: Vec<u16> = app
+        .builder
+        .container_lines()
+        .iter()
+        .map(|line| wrapped_rows(&line.text, inner_width))
+        .collect();
+
+    // Moving the package cursor centres the lines that install that package.
+    if std::mem::take(&mut app.container_follow)
+        && let Some(primary) = highlight.primary.as_deref()
+        && let Some(target) =
+            centered_scroll(app.builder.container_lines(), &rows, primary, visible)
+    {
+        app.container_scroll = target;
+    }
+
     // Never let the pane scroll past the end of the file: a stale offset used to hide
     // the `FROM` line after switching distros.
-    let file_lines = app.builder.get_container_file().lines().count() as u16;
-    let max_scroll = file_lines.saturating_sub(container_area.height.saturating_sub(2));
+    let total_rows = rows
+        .iter()
+        .fold(0u16, |sum, rows| sum.saturating_add(*rows));
+    let max_scroll = total_rows.saturating_sub(visible);
     app.container_scroll = app.container_scroll.min(max_scroll);
-
-    let highlight = app.container_highlight();
     render_options_widget(app, options_area, frame);
 
     render_containerfile_widget(
@@ -1957,6 +2038,53 @@ mod tests {
     }
 
     #[test]
+    fn the_containerfile_centres_the_install_block_of_the_cursor_package() {
+        use crate::container_builder::ContainerLine;
+        let line = |text: &str, owners: &[&str]| ContainerLine {
+            text: text.to_string(),
+            packages: owners.iter().map(|owner| owner.to_string()).collect(),
+        };
+        // 40 lines: an ENV line for `rust` near the top, its 4-line RUN block at 30..34.
+        let mut lines: Vec<ContainerLine> = (0..40).map(|_| line("x", &[])).collect();
+        lines[2] = line("ENV CARGO_HOME=/opt/toolbox/cargo", &["rust"]);
+        for slot in &mut lines[30..34] {
+            *slot = line("RUN rustup …", &["rust"]);
+        }
+        let rows = vec![1u16; lines.len()];
+
+        // The RUN block (rows 30..34, middle at 32) lands in the middle of a 10-row pane.
+        assert_eq!(centered_scroll(&lines, &rows, "rust", 10), Some(27));
+        // A wrapped line above it pushes it down by the extra rows.
+        let mut wrapped = rows.clone();
+        wrapped[5] = 3;
+        assert_eq!(centered_scroll(&lines, &wrapped, "rust", 10), Some(29));
+        // A block taller than the pane starts at its first line.
+        assert_eq!(centered_scroll(&lines, &rows, "rust", 3), Some(30));
+        // A package without lines leaves the scroll alone.
+        assert_eq!(centered_scroll(&lines, &rows, "htop", 10), None);
+    }
+
+    #[test]
+    fn browsing_packages_scrolls_the_containerfile_to_them() {
+        let mut app = app_with_script_package();
+        select_jazzy(&mut app);
+        select_package(&mut app, "rust");
+        app.toggle_option();
+        app.container_scroll = 0;
+
+        // Selecting asked for the follow; the next frame scrolls to rust's install block.
+        let rendered = screen(&mut app, 160, 20);
+        assert!(app.container_scroll > 0, "{rendered}");
+        assert!(rendered.contains("install-rust-into"), "{rendered}");
+        assert!(!app.container_follow, "the request is consumed");
+
+        // Scrolling by hand afterwards sticks until the cursor moves again.
+        app.container_scroll = 0;
+        let _ = screen(&mut app, 160, 20);
+        assert_eq!(app.container_scroll, 0);
+    }
+
+    #[test]
     fn prologue_lines_of_the_cursor_package_are_highlighted_too() {
         // The assertions compare against THEME colours, so pin the flavour for the duration.
         let _flavour = crate::theme::FlavourGuard::new(crate::theme::Flavour::Mocha);
@@ -1964,6 +2092,9 @@ mod tests {
         select_jazzy(&mut app);
         select_package(&mut app, "rust");
         app.toggle_option(); // rust + its requirements
+        // Look at the top of the file, not at the install block the cursor would centre.
+        app.container_follow = false;
+        app.container_scroll = 0;
 
         let rendered = screen(&mut app, 160, 30);
         assert!(
